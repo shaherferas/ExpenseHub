@@ -43,14 +43,8 @@ jobs:
         run: flutter pub get
       - name: Analyze source
         run: flutter analyze --no-fatal-infos --no-fatal-warnings lib
-      - name: Prepare Android NDK with retry
-        run: |
-          for attempt in 1 2 3; do
-            if sdkmanager 'ndk;28.2.13676358'; then exit 0; fi
-            rm -rf "$ANDROID_HOME/ndk/28.2.13676358"
-            sleep 10
-          done
-          exit 1
+      - name: Build environment diagnostics
+        run: flutter doctor -v
       - name: Build installable APK
         run: flutter build apk --release --target-platform android-arm64
       - name: Package APK
