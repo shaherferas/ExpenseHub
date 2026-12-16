@@ -41,6 +41,23 @@ jobs:
           PY
       - name: Install dependencies
         run: flutter pub get
+      - name: Align Android plugin SDK and OCR dependencies
+        run: |
+          python3 - <<'PY'
+          import pathlib, json, urllib.parse, re
+          config = pathlib.Path('.dart_tool/package_config.json').resolve()
+          packages = json.loads(config.read_text())['packages']
+          pkg = next(x for x in packages if x['name'] == 'file_picker')
+          root = pathlib.Path(urllib.parse.unquote(urllib.parse.urlparse(urllib.parse.urljoin(config.as_uri(), pkg['rootUri'])).path))
+          gradle = root / 'android/build.gradle'
+          s = gradle.read_text()
+          s = re.sub(r'compileSdk(?:Version)?\s*(?:=\s*)?34\b', 'compileSdkVersion 36', s)
+          gradle.write_text(s)
+          app = pathlib.Path('android/app/build.gradle.kts')
+          s = app.read_text()
+          s += '\n dependencies {\n implementation("com.google.mlkit:text-recognition-chinese:16.0.1")\n implementation("com.google.mlkit:text-recognition-devanagari:16.0.1")\n implementation("com.google.mlkit:text-recognition-japanese:16.0.1")\n implementation("com.google.mlkit:text-recognition-korean:16.0.1")\n }\n'
+          app.write_text(s)
+          PY
       - name: Analyze source
         run: flutter analyze --no-fatal-infos --no-fatal-warnings lib
       - name: Build environment diagnostics
