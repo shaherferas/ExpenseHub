@@ -20,6 +20,25 @@ jobs:
           cache: true
       - name: Generate Android platform
         run: flutter create --platforms=android --org com.expensehub --project-name expensehub --no-pub .
+      - name: Install custom launcher icon
+        run: |
+          python3 - <<'PY'
+          import pathlib, re
+          root = pathlib.Path('android/app/src/main')
+          drawable = root / 'res/drawable'
+          drawable.mkdir(parents=True, exist_ok=True)
+          (drawable / 'expensehub_icon.xml').write_text('''<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+          <path android:fillColor="#14243D" android:pathData="M0,0H108V108H0Z"/>
+          <path android:fillColor="#FFFFFF" android:pathData="M22,30H80V76H22Z"/>
+          <path android:fillColor="#FF9800" android:pathData="M30,24L75,15L80,27L30,37Z M48,61H86V45H48Z"/>
+          <path android:fillColor="#14243D" android:pathData="M64,50H73V56H64Z"/>
+          </vector>''')
+          manifest = root / 'AndroidManifest.xml'
+          s = manifest.read_text()
+          s = re.sub(r'android:icon="[^"]+"', 'android:icon="@drawable/expensehub_icon"', s)
+          s = re.sub(r'android:label="[^"]+"', 'android:label="ExpenseHub"', s, count=1)
+          manifest.write_text(s)
+          PY
       - name: Install dependencies
         run: flutter pub get
       - name: Analyze source
