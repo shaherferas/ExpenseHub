@@ -25,11 +25,11 @@ jobs:
       - name: Analyze source
         run: flutter analyze --no-fatal-infos --no-fatal-warnings lib
       - name: Build installable APK
-        run: flutter build apk --debug
+        run: flutter build apk --release --target-platform android-arm64
       - name: Package APK
-        run: cp build/app/outputs/flutter-apk/app-debug.apk ExpenseHub-v0.1.apk
+        run: cp build/app/outputs/flutter-apk/app-release.apk ExpenseHub-arm64-release.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: ExpenseHub-Android
-          path: ExpenseHub-v0.1.apk
+          name: ExpenseHub-Android-arm64-release
+          path: ExpenseHub-arm64-release.apk
           if-no-files-found: error
