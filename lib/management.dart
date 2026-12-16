@@ -3,11 +3,13 @@ import 'store.dart';
 
 class Management extends StatefulWidget {
   final SqliteRepository repo;
-  const Management(this.repo,{super.key});
+  final String initialSection;
+  const Management(this.repo,{super.key,this.initialSection='wallets'});
   @override State<Management> createState()=>_ManagementState();
 }
 class _ManagementState extends State<Management> {
-  String section='wallets';
+  late String section;
+  @override void initState(){super.initState();section=widget.initialSection;}
   Future<void> add() async {
     String name='', detail=section=='wallets'?'USD':section=='people'?'Employee':'work';
     final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:Text('Add ${section=='wallets'?'wallet':section=='people'?'person':'expense type'}'),content:Column(mainAxisSize:MainAxisSize.min,children:[
