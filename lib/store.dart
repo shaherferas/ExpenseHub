@@ -18,10 +18,10 @@ class SqliteRepository implements ExpenseRepository {
   SqliteRepository(this.db);
   static Future<SqliteRepository> open() async {
     if (Platform.isWindows || Platform.isLinux) { sqfliteFfiInit(); databaseFactory = databaseFactoryFfi; }
-    final db = await openDatabase(p.join(await getDatabasesPath(),'expensehub.db'), version:2,onUpgrade:(db,old,v) async { if(old<2) await upgrade(db); },onCreate:(db,v) async {
+    final db = await openDatabase(p.join(await getDatabasesPath(),'expensehub.db'), version:3,onUpgrade:(db,old,v) async { if(old<2) await upgrade(db); if(old<3) await upgrade3(db); },onCreate:(db,v) async {
       await db.execute("CREATE TABLE expenses(id TEXT PRIMARY KEY, workspace TEXT NOT NULL, owner_id TEXT NOT NULL DEFAULT 'local', description TEXT NOT NULL, amount_minor INTEGER NOT NULL CHECK(amount_minor > 0), currency TEXT NOT NULL, category TEXT NOT NULL, project TEXT NOT NULL, source TEXT NOT NULL, date TEXT NOT NULL, notes TEXT NOT NULL, updated_at TEXT NOT NULL)");
       await db.execute('CREATE TABLE projects(name TEXT PRIMARY KEY)');
-      await db.execute('CREATE INDEX expense_workspace_date ON expenses(workspace,date)'); await upgrade(db);
+      await db.execute('CREATE INDEX expense_workspace_date ON expenses(workspace,date)'); await upgrade(db); await upgrade3(db);
     });
     return SqliteRepository(db);
   }
@@ -35,9 +35,27 @@ class SqliteRepository implements ExpenseRepository {
     await db.execute("ALTER TABLE expenses ADD COLUMN person_id INTEGER");
     await db.execute("ALTER TABLE expenses ADD COLUMN attachments TEXT NOT NULL DEFAULT '[]'");
   }
+  static Future<void> upgrade3(Database db) async {
+    await db.execute("CREATE TABLE companies(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE)");
+    await db.execute("CREATE TABLE profile_companies(company_id INTEGER PRIMARY KEY)");
+    await db.execute("CREATE TABLE preferences(key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+    await db.execute("CREATE TABLE exchange_rates(base TEXT NOT NULL, quote TEXT NOT NULL, date TEXT NOT NULL, rate REAL NOT NULL CHECK(rate>0), PRIMARY KEY(base,quote,date))");
+    await db.execute("CREATE TABLE reports(id INTEGER PRIMARY KEY, name TEXT NOT NULL, project TEXT NOT NULL)");
+    await db.execute("ALTER TABLE projects ADD COLUMN company_id INTEGER");
+    await db.execute("ALTER TABLE expenses ADD COLUMN report_id INTEGER");
+    await db.execute("ALTER TABLE wallets ADD COLUMN cover TEXT");
+    await db.execute("ALTER TABLE wallets ADD COLUMN details TEXT NOT NULL DEFAULT ''");
+    await db.execute("ALTER TABLE wallets ADD COLUMN color INTEGER NOT NULL DEFAULT 4279778137");
+  }
   @override Future<List<Map<String,Object?>>> list(String workspace) => db.query('expenses',where:'workspace = ? AND owner_id = ?',whereArgs:[workspace,'local'],orderBy:'date DESC, updated_at DESC');
-  @override Future<void> save(Map<String,Object?> expense) async { await db.insert('expenses',expense,conflictAlgorithm:ConflictAlgorithm.replace); }
-  @override Future<void> remove(String id) async { await db.delete('expenses',where:'id = ? AND owner_id = ?',whereArgs:[id,'local']); }
+  @override Future<void> save(Map<String,Object?> expense) async { await db.transaction((tx) async {
+    final old=await tx.query('expenses',where:'id=?',whereArgs:[expense['id']]);
+    if(old.isNotEmpty && old.first['wallet_id']!=null) await tx.rawUpdate('UPDATE wallets SET balance_minor=balance_minor+? WHERE id=?',[old.first['amount_minor'],old.first['wallet_id']]);
+    final wallet=expense['wallet_id'];
+    if(wallet!=null){final w=await tx.query('wallets',where:'id=?',whereArgs:[wallet]);if(w.isEmpty||w.first['currency']!=expense['currency'])throw StateError('Wallet currency must match expense currency');await tx.rawUpdate('UPDATE wallets SET balance_minor=balance_minor-? WHERE id=?',[expense['amount_minor'],wallet]);}
+    await tx.insert('expenses',expense,conflictAlgorithm:ConflictAlgorithm.replace);
+  }); }
+  @override Future<void> remove(String id) async { await db.transaction((tx) async {final rows=await tx.query('expenses',where:'id=? AND owner_id=?',whereArgs:[id,'local']);if(rows.isNotEmpty&&rows.first['wallet_id']!=null)await tx.rawUpdate('UPDATE wallets SET balance_minor=balance_minor+? WHERE id=?',[rows.first['amount_minor'],rows.first['wallet_id']]);await tx.delete('expenses',where:'id=? AND owner_id=?',whereArgs:[id,'local']);}); }
   @override Future<List<String>> projects() async => (await db.query('projects',orderBy:'name')).map((r)=>r['name'] as String).toList();
   @override Future<void> addProject(String name) async { await db.insert('projects',{'name':name},conflictAlgorithm:ConflictAlgorithm.ignore); }
 }
