@@ -1,6 +1,6 @@
 name: expensehub
 description: Offline-first work and personal expense tracker.
-version: 0.3.0+3
+version: 0.4.0+4
 environment:
   sdk: '>=3.3.0 <4.0.0'
 dependencies:
@@ -13,5 +13,10 @@ dependencies:
   file_picker: ^8.3.7
   path_provider: ^2.1.5
   google_mlkit_text_recognition: ^0.15.0
+  local_auth: 2.3.0
+  flutter_secure_storage: ^9.2.4
+  cryptography: ^2.7.0
+  pdf: ^3.11.3
+  printing: ^5.14.2
 flutter:
   uses-material-design: true

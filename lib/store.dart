@@ -18,10 +18,10 @@ class SqliteRepository implements ExpenseRepository {
   SqliteRepository(this.db);
   static Future<SqliteRepository> open() async {
     if (Platform.isWindows || Platform.isLinux) { sqfliteFfiInit(); databaseFactory = databaseFactoryFfi; }
-    final db = await openDatabase(p.join(await getDatabasesPath(),'expensehub.db'), version:4,onUpgrade:(db,old,v) async { if(old<2) await upgrade(db); if(old<3) await upgrade3(db); if(old<4) await upgrade4(db); },onCreate:(db,v) async {
+    final db = await openDatabase(p.join(await getDatabasesPath(),'expensehub.db'), version:5,onUpgrade:(db,old,v) async { if(old<2) await upgrade(db); if(old<3) await upgrade3(db); if(old<4) await upgrade4(db); if(old<5) await upgrade5(db); },onCreate:(db,v) async {
       await db.execute("CREATE TABLE expenses(id TEXT PRIMARY KEY, workspace TEXT NOT NULL, owner_id TEXT NOT NULL DEFAULT 'local', description TEXT NOT NULL, amount_minor INTEGER NOT NULL CHECK(amount_minor > 0), currency TEXT NOT NULL, category TEXT NOT NULL, project TEXT NOT NULL, source TEXT NOT NULL, date TEXT NOT NULL, notes TEXT NOT NULL, updated_at TEXT NOT NULL)");
       await db.execute('CREATE TABLE projects(name TEXT PRIMARY KEY)');
-      await db.execute('CREATE INDEX expense_workspace_date ON expenses(workspace,date)'); await upgrade(db); await upgrade3(db); await upgrade4(db);
+      await db.execute('CREATE INDEX expense_workspace_date ON expenses(workspace,date)'); await upgrade(db); await upgrade3(db); await upgrade4(db); await upgrade5(db);
     });
     return SqliteRepository(db);
   }
@@ -49,6 +49,30 @@ class SqliteRepository implements ExpenseRepository {
   }
   static Future<void> upgrade4(Database db) async {
     await db.execute("ALTER TABLE wallets ADD COLUMN company_id INTEGER REFERENCES companies(id)");
+  }
+  static Future<void> upgrade5(Database db) async {
+    await db.execute("CREATE TABLE currencies(code TEXT PRIMARY KEY, name TEXT NOT NULL)");
+    for(final c in ['USD','SYP','EUR','TRY','AED']){await db.insert('currencies',{'code':c,'name':c});}
+    await db.execute("INSERT OR IGNORE INTO currencies(code,name) SELECT DISTINCT currency,currency FROM wallets");
+    await db.execute("INSERT OR IGNORE INTO currencies(code,name) SELECT DISTINCT currency,currency FROM expenses");
+    await db.execute("INSERT OR IGNORE INTO currencies(code,name) SELECT value,value FROM preferences WHERE key='default_currency'");
+    await db.execute("CREATE TABLE people_types(name TEXT PRIMARY KEY)");
+    for(final t in ['Employee','Supplier','Contractor','Client','Other']){await db.insert('people_types',{'name':t});}
+    await db.execute("INSERT OR IGNORE INTO people_types(name) SELECT DISTINCT role FROM people");
+    await db.execute("CREATE TABLE vendors(id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE,details TEXT NOT NULL DEFAULT '')");
+    await db.execute("ALTER TABLE expenses ADD COLUMN vendor_id INTEGER");
+    await db.execute("CREATE TABLE budgets(id INTEGER PRIMARY KEY,name TEXT NOT NULL,workspace TEXT NOT NULL,currency TEXT NOT NULL,amount_minor INTEGER NOT NULL CHECK(amount_minor>0),start_date TEXT NOT NULL,end_date TEXT NOT NULL,project TEXT NOT NULL DEFAULT '')");
+    await db.execute("CREATE TABLE savings(id INTEGER PRIMARY KEY,name TEXT NOT NULL,wallet_id INTEGER NOT NULL,amount_minor INTEGER NOT NULL CHECK(amount_minor>0),date TEXT NOT NULL)");
+    for(final e in {'work':['Materials','Civil works','Transport','Labor','Equipment','Food','Other'],'personal':['Food','Transport','Bills','Shopping','Health','Other']}.entries){for(final n in e.value){await db.insert('expense_types',{'name':n,'workspace':e.key},conflictAlgorithm:ConflictAlgorithm.ignore);}}
+    await db.execute("INSERT OR IGNORE INTO expense_types(name,workspace) SELECT DISTINCT category,workspace FROM expenses");
+  }
+  Future<double?> convertMinor(int minor,String from,String to,String date) async {
+    if(from==to)return minor/100;
+    final direct=await db.query('exchange_rates',where:'base=? AND quote=? AND date<=?',whereArgs:[from,to,date],orderBy:'date DESC',limit:1);
+    final reverse=await db.query('exchange_rates',where:'base=? AND quote=? AND date<=?',whereArgs:[to,from,date],orderBy:'date DESC',limit:1);
+    if(direct.isNotEmpty&&(reverse.isEmpty||(direct.first['date'] as String).compareTo(reverse.first['date'] as String)>=0))return minor/100*(direct.first['rate'] as num);
+    if(reverse.isNotEmpty)return minor/100/(reverse.first['rate'] as num);
+    return null;
   }
   @override Future<List<Map<String,Object?>>> list(String workspace) => db.query('expenses',where:'workspace = ? AND owner_id = ?',whereArgs:[workspace,'local'],orderBy:'date DESC, updated_at DESC');
   @override Future<void> save(Map<String,Object?> expense) async { await db.transaction((tx) async {
