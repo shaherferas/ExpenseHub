@@ -71,7 +71,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
  @override void didChangeAppLifecycleState(AppLifecycleState state){if(state==AppLifecycleState.paused)auth.lock();}
  @override Widget build(BuildContext context)=>AnimatedBuilder(animation:auth,builder:(context,_){
   final blocked=!auth.signedIn||auth.locked;
-  return Stack(fit:StackFit.expand,children:[ExcludeSemantics(excluding:blocked,child:IgnorePointer(ignoring:blocked,child:widget.child)),if(blocked)Positioned.fill(child:Navigator(key:ValueKey('auth:${auth.signedIn}:${auth.registered}:${auth.locked}'),onGenerateRoute:(_)=>MaterialPageRoute<void>(builder:(_)=>const Scaffold(body:SafeArea(child:UnlockForm())))))]);
+  return Stack(fit:StackFit.expand,children:[ExcludeSemantics(excluding:blocked,child:ExcludeFocus(excluding:blocked,child:IgnorePointer(ignoring:blocked,child:widget.child))),if(blocked)Positioned.fill(child:HeroControllerScope.none(child:Navigator(key:ValueKey('auth:${auth.signedIn}:${auth.registered}:${auth.locked}'),onGenerateRoute:(_)=>MaterialPageRoute<void>(builder:(_)=>const Scaffold(body:SafeArea(child:UnlockForm()))))))]);
  });
 }
 class UnlockForm extends StatefulWidget {
