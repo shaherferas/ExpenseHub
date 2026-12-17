@@ -11,7 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import 'store.dart';
 
 // Stable, explicit whitelist. Auth secrets live separately in device secure storage.
-const backupTables=['currencies','people_types','companies','people','vendors','expense_types','projects','wallets','profile_companies','preferences','project_people','reports','exchange_rates','budgets','wallet_funds','savings','expenses'];
+const backupTables=['currencies','people_types','companies','people','vendors','expense_types','projects','wallets','profile_companies','preferences','project_people','reports','exchange_rates','budgets','wallet_funds','savings','expenses','wallet_transfers'];
 const maxBackupBytes=100*1024*1024;
 Future<SecretKey> backupKey(String password,List<int> salt)=>Pbkdf2(macAlgorithm:Hmac.sha256(),iterations:210000,bits:256).deriveKey(secretKey:SecretKey(utf8.encode(password)),nonce:salt);
 Future<Uint8List> encryptBackup(Map<String,Object?> args) async {
@@ -41,8 +41,8 @@ class _BackupPageState extends State<BackupPage>{
   String first='',second='';String? error;
   return showDialog<String>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,local)=>AlertDialog(title:Text(exporting?'Protect your backup':'Unlock backup'),content:Column(mainAxisSize:MainAxisSize.min,children:[
    const Text('This is a separate backup password. Keep it safe; it cannot be recovered.'),
-   TextField(obscureText:true,onChanged:(v)=>first=v,decoration:const InputDecoration(labelText:'Backup password')),
-   if(exporting)TextField(obscureText:true,onChanged:(v)=>second=v,decoration:const InputDecoration(labelText:'Confirm password')),
+   TextField(onTapOutside:(_)=>FocusManager.instance.primaryFocus?.unfocus(),obscureText:true,onChanged:(v)=>first=v,decoration:const InputDecoration(labelText:'Backup password')),
+   if(exporting)TextField(onTapOutside:(_)=>FocusManager.instance.primaryFocus?.unfocus(),obscureText:true,onChanged:(v)=>second=v,decoration:const InputDecoration(labelText:'Confirm password')),
    if(error!=null)Text(error!,style:TextStyle(color:Theme.of(ctx).colorScheme.error))
   ]),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),FilledButton(onPressed:(){if(first.isEmpty||(exporting&&(first.length<8||first!=second))){local(()=>error='Use at least 8 characters and matching passwords.');return;}Navigator.pop(ctx,first);},child:const Text('Continue'))])));
  }
@@ -67,7 +67,7 @@ class _BackupPageState extends State<BackupPage>{
    for(final e in tables['expenses']!){final ids=<String>[];for(final path in (jsonDecode(e['attachments'] as String) as List)){ids.add(await add(path as String));}e['attachments']=jsonEncode(ids);}
    for(final w in tables['wallets']!){final cover=w['cover'] as String?;if(cover!=null)w['cover']=await add(cover);}
    update('Encrypting backup…');
-   final payload=jsonEncode({'format':'ExpenseHub.data','schema':5,'created':DateTime.now().toUtc().toIso8601String(),'tables':tables,'files':files});
+   final payload=jsonEncode({'format':'ExpenseHub.data','schema':6,'created':DateTime.now().toUtc().toIso8601String(),'tables':tables,'files':files});
    final bytes=await compute(encryptBackup,{'payload':payload,'password':pass});
    if(bytes.length>maxBackupBytes)throw const FormatException('Backup exceeds the 100 MB file limit.');
    update('Choose where to save your backup.');
@@ -86,8 +86,9 @@ class _BackupPageState extends State<BackupPage>{
    final input=File(path);if(await input.length()>maxBackupBytes)throw const FormatException('Backup exceeds the 100 MB file limit.');
    final text=await compute(decryptBackup,{'bytes':await input.readAsBytes(),'password':pass});
    final data=jsonDecode(text) as Map;
-   if(data['format']!='ExpenseHub.data'||data['schema']!=5)throw const FormatException('This backup requires a compatible ExpenseHub version.');
+   if(data['format']!='ExpenseHub.data'||![5,6].contains(data['schema']))throw const FormatException('This backup requires a compatible ExpenseHub version.');
    final source=data['tables'] as Map,files=data['files'] as Map;
+   if(data['schema']==5&&!source.containsKey('wallet_transfers'))source['wallet_transfers']=[];
    if(source.length!=backupTables.length||!backupTables.every(source.containsKey))throw const FormatException('Backup is missing required tables.');
    final db=widget.repo.db;final tables=<String,List<Map<String,Object?>>>{};
    for(final t in backupTables){

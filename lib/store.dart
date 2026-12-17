@@ -18,10 +18,10 @@ class SqliteRepository implements ExpenseRepository {
   SqliteRepository(this.db);
   static Future<SqliteRepository> open() async {
     if (Platform.isWindows || Platform.isLinux) { sqfliteFfiInit(); databaseFactory = databaseFactoryFfi; }
-    final db = await openDatabase(p.join(await getDatabasesPath(),'expensehub.db'), version:5,onUpgrade:(db,old,v) async { if(old<2) await upgrade(db); if(old<3) await upgrade3(db); if(old<4) await upgrade4(db); if(old<5) await upgrade5(db); },onCreate:(db,v) async {
+    final db = await openDatabase(p.join(await getDatabasesPath(),'expensehub.db'), version:6,onUpgrade:(db,old,v) async { if(old<2) await upgrade(db); if(old<3) await upgrade3(db); if(old<4) await upgrade4(db); if(old<5) await upgrade5(db); if(old<6) await upgrade6(db); },onCreate:(db,v) async {
       await db.execute("CREATE TABLE expenses(id TEXT PRIMARY KEY, workspace TEXT NOT NULL, owner_id TEXT NOT NULL DEFAULT 'local', description TEXT NOT NULL, amount_minor INTEGER NOT NULL CHECK(amount_minor > 0), currency TEXT NOT NULL, category TEXT NOT NULL, project TEXT NOT NULL, source TEXT NOT NULL, date TEXT NOT NULL, notes TEXT NOT NULL, updated_at TEXT NOT NULL)");
       await db.execute('CREATE TABLE projects(name TEXT PRIMARY KEY)');
-      await db.execute('CREATE INDEX expense_workspace_date ON expenses(workspace,date)'); await upgrade(db); await upgrade3(db); await upgrade4(db); await upgrade5(db);
+      await db.execute('CREATE INDEX expense_workspace_date ON expenses(workspace,date)'); await upgrade(db); await upgrade3(db); await upgrade4(db); await upgrade5(db); await upgrade6(db);
     });
     return SqliteRepository(db);
   }
@@ -66,12 +66,50 @@ class SqliteRepository implements ExpenseRepository {
     for(final e in {'work':['Materials','Civil works','Transport','Labor','Equipment','Food','Other'],'personal':['Food','Transport','Bills','Shopping','Health','Other']}.entries){for(final n in e.value){await db.insert('expense_types',{'name':n,'workspace':e.key},conflictAlgorithm:ConflictAlgorithm.ignore);}}
     await db.execute("INSERT OR IGNORE INTO expense_types(name,workspace) SELECT DISTINCT category,workspace FROM expenses");
   }
+  static Future<void> upgrade6(Database db) async {
+    await db.execute("CREATE TABLE wallet_transfers(id INTEGER PRIMARY KEY, from_wallet INTEGER NOT NULL REFERENCES wallets(id), to_wallet INTEGER NOT NULL REFERENCES wallets(id), debit_minor INTEGER NOT NULL CHECK(debit_minor>0), credit_minor INTEGER NOT NULL CHECK(credit_minor>0), date TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '', CHECK(from_wallet<>to_wallet))");
+  }
+  Future<void> changeTransfer(Map<String,Object?> value,{int? id}) async {
+    await db.transaction((tx) async {
+      final from=value['from_wallet'] as int,to=value['to_wallet'] as int,debit=value['debit_minor'] as int,credit=value['credit_minor'] as int;
+      if(from==to||debit<=0||credit<=0)throw StateError('Select different wallets and positive amounts');
+      final wallets=await tx.query('wallets',where:'id IN (?,?)',whereArgs:[from,to]);
+      if(wallets.length!=2)throw StateError('A wallet no longer exists');
+      if(wallets[0]['currency']==wallets[1]['currency']&&debit!=credit)throw StateError('Same-currency transfers must use equal amounts');
+      if(id!=null){
+        final old=await tx.query('wallet_transfers',where:'id=?',whereArgs:[id]);
+        if(old.isEmpty)throw StateError('Transfer no longer exists');
+        final t=old.first;
+        await tx.rawUpdate('UPDATE wallets SET balance_minor=balance_minor+? WHERE id=?',[t['debit_minor'],t['from_wallet']]);
+        await tx.rawUpdate('UPDATE wallets SET balance_minor=balance_minor-? WHERE id=?',[t['credit_minor'],t['to_wallet']]);
+      }
+      await tx.rawUpdate('UPDATE wallets SET balance_minor=balance_minor-? WHERE id=?',[debit,from]);
+      await tx.rawUpdate('UPDATE wallets SET balance_minor=balance_minor+? WHERE id=?',[credit,to]);
+      if(id==null){await tx.insert('wallet_transfers',value);}else{await tx.update('wallet_transfers',value,where:'id=?',whereArgs:[id]);}
+    });
+  }
+  Future<void> deleteTransfer(int id) async {
+    await db.transaction((tx) async {
+      final rows=await tx.query('wallet_transfers',where:'id=?',whereArgs:[id]);
+      if(rows.isEmpty)return;final t=rows.first;
+      await tx.rawUpdate('UPDATE wallets SET balance_minor=balance_minor+? WHERE id=?',[t['debit_minor'],t['from_wallet']]);
+      await tx.rawUpdate('UPDATE wallets SET balance_minor=balance_minor-? WHERE id=?',[t['credit_minor'],t['to_wallet']]);
+      await tx.delete('wallet_transfers',where:'id=?',whereArgs:[id]);
+    });
+  }
   Future<double?> convertMinor(int minor,String from,String to,String date) async {
     if(from==to)return minor/100;
     final direct=await db.query('exchange_rates',where:'base=? AND quote=? AND date<=?',whereArgs:[from,to,date],orderBy:'date DESC',limit:1);
     final reverse=await db.query('exchange_rates',where:'base=? AND quote=? AND date<=?',whereArgs:[to,from,date],orderBy:'date DESC',limit:1);
     if(direct.isNotEmpty&&(reverse.isEmpty||(direct.first['date'] as String).compareTo(reverse.first['date'] as String)>=0))return minor/100*(direct.first['rate'] as num);
     if(reverse.isNotEmpty)return minor/100/(reverse.first['rate'] as num);
+    if(from!='USD'&&to!='USD'){
+      final first=await convertMinor(minor,from,'USD',date);
+      if(first!=null){
+        final unit=await convertMinor(100,'USD',to,date);
+        if(unit!=null)return first*unit;
+      }
+    }
     return null;
   }
   @override Future<List<Map<String,Object?>>> list(String workspace) => db.query('expenses',where:'workspace = ? AND owner_id = ?',whereArgs:[workspace,'local'],orderBy:'date DESC, updated_at DESC');
