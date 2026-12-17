@@ -7,8 +7,9 @@ import 'package:sqflite/sqflite.dart';
 import 'store.dart';
 import 'auth.dart';
 import 'advanced.dart';
+import 'backup.dart';
 
-const sections=<String,String>{'profile':'My profile','companies':'Companies','wallets':'Wallets','projects':'Projects','reports':'Reports','people':'People','expense_types':'Expense types','currency':'Default currency','currencies':'Currencies','exchange_rates':'Exchange rates','people_types':'People types','vendors':'Vendors','budgets':'Budgets','savings':'Savings','analytics':'Expense analytics','security':'Security'};
+const sections=<String,String>{'profile':'My profile','companies':'Companies','wallets':'Wallets','projects':'Projects','reports':'Reports','people':'People','expense_types':'Expense types','currency':'Default currency','currencies':'Currencies','exchange_rates':'Exchange rates','people_types':'People types','vendors':'Vendors','budgets':'Budgets','savings':'Savings','analytics':'Expense analytics','security':'Security','backup':'Backup & restore'};
 String cash(Object? n)=>((n as num? ?? 0)/100).toStringAsFixed(2);
 class Management extends StatefulWidget {
  final SqliteRepository repo;
@@ -23,7 +24,7 @@ class _ManagementState extends State<Management> {
  @override void initState(){super.initState();section=widget.initialSection;}
  void refresh(){if(mounted)setState((){});}
  void msg(Object e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));}
- Future<void> go(String s) async {await Navigator.push(context,MaterialPageRoute(builder:(_)=>s=='security'?const SecurityPage():s=='analytics'?AnalyticsPage(widget.repo):['currencies','exchange_rates','people_types','vendors','budgets','savings'].contains(s)?FinancePage(widget.repo,s):Management(widget.repo,initialSection:s)));refresh();}
+ Future<void> go(String s) async {await Navigator.push(context,MaterialPageRoute(builder:(_)=>s=='backup'?BackupPage(widget.repo):s=='security'?const SecurityPage():s=='analytics'?AnalyticsPage(widget.repo):['currencies','exchange_rates','people_types','vendors','budgets','savings'].contains(s)?FinancePage(widget.repo,s):Management(widget.repo,initialSection:s)));refresh();}
  Future<String?> ask(String title,String label,{String initial='',bool number=false}) async {
   String v=initial;
   return showDialog<String>(context:context,builder:(c)=>AlertDialog(title:Text(title),content:TextFormField(initialValue:initial,autofocus:true,onChanged:(s)=>v=s,keyboardType:number?const TextInputType.numberWithOptions(decimal:true):TextInputType.text,decoration:InputDecoration(labelText:label)),actions:[TextButton(onPressed:()=>Navigator.pop(c),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,v.trim()),child:const Text('Save'))]));
@@ -122,7 +123,7 @@ class _ManagementState extends State<Management> {
   if(section=='currency')return db.query('preferences',where:"key='default_currency'");
   return db.query(section,orderBy:'name');
  }
- @override Widget build(BuildContext context)=>advancedSection?FinancePage(widget.repo,section):section=='security'?const SecurityPage():section=='analytics'?AnalyticsPage(widget.repo):Scaffold(appBar:AppBar(title:Text(sections[section]??'Settings')),floatingActionButton:section=='settings'||section=='currency'?null:FloatingActionButton.extended(onPressed:add,icon:Icon(section=='profile'?Icons.edit:Icons.add),label:Text(section=='profile'?'Edit profile':'Add')),body:section=='settings'?ListView(children:[for(final e in sections.entries)ListTile(leading:Icon(e.key=='profile'?Icons.person:e.key=='wallets'?Icons.wallet:e.key=='reports'?Icons.summarize:Icons.settings_outlined),title:Text(e.value),trailing:const Icon(Icons.chevron_right),onTap:()=>go(e.key))]):FutureBuilder<List<Map<String,Object?>>>(future:rows(),builder:(ctx,s){
+ @override Widget build(BuildContext context)=>section=='backup'?BackupPage(widget.repo):advancedSection?FinancePage(widget.repo,section):section=='security'?const SecurityPage():section=='analytics'?AnalyticsPage(widget.repo):Scaffold(appBar:AppBar(title:Text(sections[section]??'Settings')),floatingActionButton:section=='settings'||section=='currency'?null:FloatingActionButton.extended(onPressed:add,icon:Icon(section=='profile'?Icons.edit:Icons.add),label:Text(section=='profile'?'Edit profile':'Add')),body:section=='settings'?ListView(children:[for(final e in sections.entries)ListTile(leading:Icon(e.key=='profile'?Icons.person:e.key=='wallets'?Icons.wallet:e.key=='reports'?Icons.summarize:Icons.settings_outlined),title:Text(e.value),trailing:const Icon(Icons.chevron_right),onTap:()=>go(e.key))]):FutureBuilder<List<Map<String,Object?>>>(future:rows(),builder:(ctx,s){
   if(s.hasError)return Center(child:Text('${s.error}'));if(!s.hasData)return const Center(child:CircularProgressIndicator());final data=s.data!;
   return ListView(padding:const EdgeInsets.fromLTRB(12,12,12,90),children:[
    if(section=='profile')...[for(final x in data)ListTile(title:Text((x['key'] as String).replaceFirst('profile_','')),subtitle:Text(x['value'] as String)),FilledButton.icon(onPressed:profile,icon:const Icon(Icons.person),label:Text(data.isEmpty?'Create profile':'Edit profile and companies'))]
