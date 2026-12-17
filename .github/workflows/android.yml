@@ -51,7 +51,10 @@ jobs:
           for f in root.rglob('MainActivity.kt'):
               f.write_text(f.read_text().replace('FlutterActivity','FlutterFragmentActivity'))
           for f in (root / 'res').glob('values*/styles.xml'):
-              f.write_text(f.read_text().replace('android:style/Theme.Light.NoTitleBar','Theme.AppCompat.Light.NoActionBar').replace('android:style/Theme.Black.NoTitleBar','Theme.AppCompat.NoActionBar'))
+              s=f.read_text()
+              for old,new in [('Theme.Light.NoTitleBar','Theme.AppCompat.Light.NoActionBar'),('Theme.Black.NoTitleBar','Theme.AppCompat.NoActionBar')]:
+                  s=s.replace('@android:style/'+old,new).replace('android:style/'+old,new)
+              f.write_text(s)
           app = pathlib.Path('android/app/build.gradle.kts')
           app.write_text(app.read_text()+'\nandroid { buildTypes { getByName("release") { isMinifyEnabled = false; isShrinkResources = false } } }\ndependencies { implementation("androidx.appcompat:appcompat:1.7.0") }\n')
           PY

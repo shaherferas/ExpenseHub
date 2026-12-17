@@ -5,8 +5,10 @@ import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 import 'store.dart';
+import 'auth.dart';
+import 'advanced.dart';
 
-const sections=<String,String>{'profile':'My profile','companies':'Companies','wallets':'Wallets','projects':'Projects','reports':'Reports','people':'People','expense_types':'Expense types','currency':'Currency settings'};
+const sections=<String,String>{'profile':'My profile','companies':'Companies','wallets':'Wallets','projects':'Projects','reports':'Reports','people':'People','expense_types':'Expense types','currency':'Default currency','currencies':'Currencies','exchange_rates':'Exchange rates','people_types':'People types','vendors':'Vendors','budgets':'Budgets','savings':'Savings','analytics':'Expense analytics','security':'Security'};
 String cash(Object? n)=>((n as num? ?? 0)/100).toStringAsFixed(2);
 class Management extends StatefulWidget {
  final SqliteRepository repo;
@@ -16,11 +18,12 @@ class Management extends StatefulWidget {
 }
 class _ManagementState extends State<Management> {
  late String section;
+ bool get advancedSection=>['currencies','exchange_rates','people_types','vendors','budgets','savings'].contains(section);
  Database get db=>widget.repo.db;
  @override void initState(){super.initState();section=widget.initialSection;}
  void refresh(){if(mounted)setState((){});}
  void msg(Object e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));}
- Future<void> go(String s) async {await Navigator.push(context,MaterialPageRoute(builder:(_)=>Management(widget.repo,initialSection:s)));refresh();}
+ Future<void> go(String s) async {await Navigator.push(context,MaterialPageRoute(builder:(_)=>s=='security'?const SecurityPage():s=='analytics'?AnalyticsPage(widget.repo):['currencies','exchange_rates','people_types','vendors','budgets','savings'].contains(s)?FinancePage(widget.repo,s):Management(widget.repo,initialSection:s)));refresh();}
  Future<String?> ask(String title,String label,{String initial='',bool number=false}) async {
   String v=initial;
   return showDialog<String>(context:context,builder:(c)=>AlertDialog(title:Text(title),content:TextFormField(initialValue:initial,autofocus:true,onChanged:(s)=>v=s,keyboardType:number?const TextInputType.numberWithOptions(decimal:true):TextInputType.text,decoration:InputDecoration(labelText:label)),actions:[TextButton(onPressed:()=>Navigator.pop(c),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,v.trim()),child:const Text('Save'))]));
@@ -34,6 +37,7 @@ class _ManagementState extends State<Management> {
  }
  Future<void> wallet([Map<String,Object?>? row]) async {
   final companies=await db.query('companies',orderBy:'name');
+  final used=row!=null&&((await db.query('expenses',where:'wallet_id=?',whereArgs:[row['id']],limit:1)).isNotEmpty||(await db.query('wallet_funds',where:'wallet_id=?',whereArgs:[row['id']],limit:1)).isNotEmpty||(await db.query('savings',where:'wallet_id=?',whereArgs:[row['id']],limit:1)).isNotEmpty);
   if(!mounted)return;
   String name=row?['name'] as String? ?? '', currency=row?['currency'] as String? ?? 'USD', details=row?['details'] as String? ?? '';
   int? company=row?['company_id'] as int?;
@@ -41,8 +45,8 @@ class _ManagementState extends State<Management> {
   int color=row?['color'] as int? ?? 0xff183b59;
   final ok=await showDialog<bool>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,local)=>AlertDialog(title:Text(row==null?'Create wallet':'Design / edit wallet'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
    TextFormField(initialValue:name,onChanged:(v)=>name=v,decoration:const InputDecoration(labelText:'Wallet name')),
-   TextFormField(initialValue:currency,readOnly:row!=null,onChanged:(v)=>currency=v,decoration:const InputDecoration(labelText:'Currency (ISO code)')),
-   DropdownButtonFormField<int>(value:company??0,decoration:const InputDecoration(labelText:'Company'),items:[const DropdownMenuItem(value:0,child:Text('Personal / no company')),for(final c in companies)DropdownMenuItem(value:c['id'] as int,child:Text(c['name'] as String))],onChanged:(v)=>local(()=>company=v==0?null:v)),
+   TextFormField(initialValue:currency,readOnly:used,onChanged:(v)=>currency=v,decoration:const InputDecoration(labelText:'Currency (ISO code)')),
+   DropdownButtonFormField<int>(value:company??0,decoration:const InputDecoration(labelText:'Company'),items:[const DropdownMenuItem(value:0,child:Text('Personal / no company')),for(final c in companies)DropdownMenuItem(value:c['id'] as int,child:Text(c['name'] as String))],onChanged:used?null:(v)=>local(()=>company=v==0?null:v)),
    TextFormField(initialValue:details,onChanged:(v)=>details=v,decoration:const InputDecoration(labelText:'Card details (no full card number)')),
    Wrap(children:[for(final c in [0xff183b59,0xff17665e,0xff604574,0xffa64c19])IconButton(onPressed:()=>local(()=>color=c),icon:Icon(color==c?Icons.check_circle:Icons.circle,color:Color(c)))]),
    if(cover!=null)Text(p.basename(cover!)),
@@ -51,7 +55,7 @@ class _ManagementState extends State<Management> {
   ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Save'))])));
   if(ok!=true)return;currency=currency.trim().toUpperCase();if(name.trim().isEmpty||!RegExp(r'^[A-Z]{3}$').hasMatch(currency)){msg('Enter a name and a 3-letter currency code');return;}
   final data={'name':name.trim(),'currency':currency,'details':details.trim(),'company_id':company,'color':color,'cover':cover};
-  try{if(row==null){await db.insert('wallets',data);}else{await db.update('wallets',data,where:'id=?',whereArgs:[row['id']]);}refresh();}catch(e){msg(e);}
+  try{if(row==null){await db.insert('wallets',data);await db.insert('currencies',{'code':currency,'name':currency},conflictAlgorithm:ConflictAlgorithm.ignore);}else{await db.update('wallets',data,where:'id=?',whereArgs:[row['id']]);await db.insert('currencies',{'code':currency,'name':currency},conflictAlgorithm:ConflictAlgorithm.ignore);}refresh();}catch(e){msg(e);}
  }
  Future<void> project([Map<String,Object?>? row]) async {
   final companies=await db.query('companies');final people=await db.query('people');
@@ -60,20 +64,20 @@ class _ManagementState extends State<Management> {
   if(companies.isEmpty||people.isEmpty){msg('Create a company and at least one person first');return;}
   String name=row?['name'] as String? ?? '';int? company=row?['company_id'] as int?;
   final selected=links.map((x)=>x['person_id'] as int).toSet();
-  final ok=await showDialog<bool>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,local)=>AlertDialog(title:Text(row==null?'Create project':'Assign company and people'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[TextFormField(initialValue:name,readOnly:row!=null,onChanged:(v)=>name=v,decoration:const InputDecoration(labelText:'Project name')),DropdownButtonFormField<int>(value:company,decoration:const InputDecoration(labelText:'Company'),items:[for(final c in companies)DropdownMenuItem(value:c['id'] as int,child:Text(c['name'] as String))],onChanged:(v)=>local(()=>company=v)),const Text('Assign at least one person'),for(final x in people)CheckboxListTile(value:selected.contains(x['id']),title:Text(x['name'] as String),onChanged:(v)=>local((){if(v==true){selected.add(x['id'] as int);}else{selected.remove(x['id']);}}))])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Save'))])));
+  final ok=await showDialog<bool>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,local)=>AlertDialog(title:Text(row==null?'Create project':'Assign company and people'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[TextFormField(initialValue:name,onChanged:(v)=>name=v,decoration:const InputDecoration(labelText:'Project name')),DropdownButtonFormField<int>(value:company,decoration:const InputDecoration(labelText:'Company'),items:[for(final c in companies)DropdownMenuItem(value:c['id'] as int,child:Text(c['name'] as String))],onChanged:(v)=>local(()=>company=v)),const Text('Assign at least one person'),for(final x in people)CheckboxListTile(value:selected.contains(x['id']),title:Text(x['name'] as String),onChanged:(v)=>local((){if(v==true){selected.add(x['id'] as int);}else{selected.remove(x['id']);}}))])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Save'))])));
   if(ok!=true)return;if(name.trim().isEmpty||company==null||selected.isEmpty){msg('Name, company and at least one person are required');return;}name=name.trim();
-  try{await db.transaction((tx) async {if(row==null){await tx.insert('projects',{'name':name,'company_id':company});}else{await tx.update('projects',{'company_id':company},where:'name=?',whereArgs:[name]);}await tx.delete('project_people',where:'project=?',whereArgs:[name]);for(final id in selected){await tx.insert('project_people',{'project':name,'person_id':id});}});refresh();}catch(e){msg(e);}
+  try{await db.transaction((tx) async {if(row==null){await tx.insert('projects',{'name':name,'company_id':company});}else{final old=row['name'];if(company!=row['company_id']&&(await tx.query('expenses',where:'project=?',whereArgs:[old],limit:1)).isNotEmpty)throw StateError('Cannot change company of project with expenses');await tx.update('projects',{'name':name,'company_id':company},where:'name=?',whereArgs:[old]);for(final t in ['expenses','reports','budgets','project_people']){await tx.update(t,{'project':name},where:'project=?',whereArgs:[old]);}}await tx.delete('project_people',where:'project=?',whereArgs:[name]);for(final id in selected){await tx.insert('project_people',{'project':name,'person_id':id});}});refresh();}catch(e){msg(e);}
  }
- Future<void> report() async {
+ Future<void> report([Map<String,Object?>? row]) async {
   final projects=await db.query('projects',orderBy:'name');if(!mounted)return;if(projects.isEmpty){msg('Create a project first');return;}
-  String name='',project=projects.first['name'] as String;
-  final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Create report'),content:Column(mainAxisSize:MainAxisSize.min,children:[TextField(onChanged:(v)=>name=v,decoration:const InputDecoration(labelText:'Report name')),DropdownButtonFormField<String>(value:project,decoration:const InputDecoration(labelText:'Project'),items:[for(final x in projects)DropdownMenuItem(value:x['name'] as String,child:Text(x['name'] as String))],onChanged:(v){if(v!=null)project=v;})]),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Create'))]));
-  if(ok==true&&name.trim().isNotEmpty){try{await db.insert('reports',{'name':name.trim(),'project':project});refresh();}catch(e){msg(e);}}
+  String name=row?['name'] as String? ?? '',project=row?['project'] as String? ?? projects.first['name'] as String;
+  final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Create report'),content:Column(mainAxisSize:MainAxisSize.min,children:[TextFormField(initialValue:name,onChanged:(v)=>name=v,decoration:const InputDecoration(labelText:'Report name')),DropdownButtonFormField<String>(value:project,decoration:const InputDecoration(labelText:'Project'),items:[for(final x in projects)DropdownMenuItem(value:x['name'] as String,child:Text(x['name'] as String))],onChanged:(v){if(v!=null)project=v;})]),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Create'))]));
+  if(ok==true&&name.trim().isNotEmpty){try{if(row==null){await db.insert('reports',{'name':name.trim(),'project':project});}else{if(project!=row['project']&&(await db.query('expenses',where:'report_id=?',whereArgs:[row['id']],limit:1)).isNotEmpty)throw StateError('Cannot move a report with expenses');await db.update('reports',{'name':name.trim(),'project':project},where:'id=?',whereArgs:[row['id']]);}refresh();}catch(e){msg(e);}}
  }
  Future<void> reportView(Map<String,Object?> row) async {
   final rows=await db.query('expenses',where:'report_id=?',whereArgs:[row['id']],orderBy:'date DESC');if(!mounted)return;
   final totals=<String,int>{};for(final x in rows){final c=x['currency'] as String;totals.update(c,(v)=>v+(x['amount_minor'] as int),ifAbsent:()=>x['amount_minor'] as int);}
-  await Navigator.push(context,MaterialPageRoute(builder:(_)=>Scaffold(appBar:AppBar(title:Text(row['name'] as String)),body:ListView(padding:const EdgeInsets.all(16),children:[Text('Project: ${row['project']}'),for(final e in totals.entries)ListTile(title:Text(e.key),trailing:Text(cash(e.value))),if(rows.isEmpty)const Text('No expenses linked yet. Select this report in the expense editor.'),for(final x in rows)ListTile(title:Text(x['description'] as String),subtitle:Text(x['date'] as String),trailing:Text('${x['currency']} ${cash(x['amount_minor'])}'))]))));
+  await Navigator.push(context,MaterialPageRoute(builder:(_)=>Scaffold(appBar:AppBar(title:Text(row['name'] as String)),body:ListView(padding:const EdgeInsets.all(16),children:[Text('Project: ${row['project']}'),FilledButton.icon(onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>AnalyticsPage(widget.repo,reportId:row['id'] as int))),icon:const Icon(Icons.bar_chart),label:const Text('Convert, chart and print report')),for(final e in totals.entries)ListTile(title:Text(e.key),trailing:Text(cash(e.value))),if(rows.isEmpty)const Text('No expenses linked yet. Select this report in the expense editor.'),for(final x in rows)ListTile(title:Text(x['description'] as String),subtitle:Text(x['date'] as String),trailing:Text('${x['currency']} ${cash(x['amount_minor'])}'))]))));
  }
  Future<void> profile() async {
   final prefs={for(final x in await db.query('preferences'))x['key'] as String:x['value'] as String};final companies=await db.query('companies');final links=await db.query('profile_companies');
@@ -82,11 +86,32 @@ class _ManagementState extends State<Management> {
   if(ok!=true)return;if(name.trim().isEmpty){msg('Name is required');return;}
   try{await db.transaction((tx) async {for(final e in {'profile_name':name.trim(),'profile_email':email.trim(),'profile_phone':phone.trim()}.entries){await tx.insert('preferences',{'key':e.key,'value':e.value},conflictAlgorithm:ConflictAlgorithm.replace);}await tx.delete('profile_companies');for(final id in selected){await tx.insert('profile_companies',{'company_id':id});}});refresh();}catch(e){msg(e);}
  }
+ Future<String?> choosePersonType([String? initial])async{final types=await db.query('people_types',orderBy:'name');if(!mounted)return null;return showDialog<String>(context:context,builder:(c)=>SimpleDialog(title:const Text('Person type'),children:[for(final x in types)SimpleDialogOption(onPressed:()=>Navigator.pop(c,x['name']),child:Text(x['name'] as String))]));}
+ Future<void> editRow(Map<String,Object?> row)async{
+  try{if(section=='projects'){await project(row);return;}if(section=='reports'){await report(row);return;}final name=await ask('Edit name','Name',initial:row['name'] as String);if(name==null||name.isEmpty)return;
+  if(section=='companies'){await db.update(section,{'name':name},where:'id=?',whereArgs:[row['id']]);}
+  if(section=='people'){final type=await choosePersonType(row['role'] as String);if(type==null)return;await db.update(section,{'name':name,'role':type},where:'id=?',whereArgs:[row['id']]);}
+  if(section=='expense_types'){await db.transaction((tx)async{await tx.update(section,{'name':name},where:'name=? AND workspace=?',whereArgs:[row['name'],row['workspace']]);await tx.update('expenses',{'category':name},where:'category=? AND workspace=?',whereArgs:[row['name'],row['workspace']]);});}refresh();}catch(e){msg(e);}
+ }
+ Future<void> deleteRow(Map<String,Object?> row)async{
+  final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('Delete record?'),content:const Text('Records linked to financial history cannot be deleted.'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Delete'))]));if(yes!=true)return;
+  try{await db.transaction((tx)async{
+   Future<void> guard(String sql,List<Object?> args)async{if((await tx.rawQuery(sql,args)).isNotEmpty)throw StateError('Record is in use');}
+   final id=row['id'],name=row['name'];
+   if(section=='wallets'){await guard('SELECT 1 FROM expenses WHERE wallet_id=? LIMIT 1',[id]);await guard('SELECT 1 FROM wallet_funds WHERE wallet_id=? LIMIT 1',[id]);await guard('SELECT 1 FROM savings WHERE wallet_id=? LIMIT 1',[id]);}
+   if(section=='companies'){await guard('SELECT 1 FROM wallets WHERE company_id=? LIMIT 1',[id]);await guard('SELECT 1 FROM projects WHERE company_id=? LIMIT 1',[id]);await tx.delete('profile_companies',where:'company_id=?',whereArgs:[id]);}
+   if(section=='people'){await guard('SELECT 1 FROM expenses WHERE person_id=? LIMIT 1',[id]);await guard('SELECT 1 FROM project_people WHERE person_id=? LIMIT 1',[id]);}
+   if(section=='reports')await guard('SELECT 1 FROM expenses WHERE report_id=? LIMIT 1',[id]);
+   if(section=='projects'){await guard('SELECT 1 FROM expenses WHERE project=? LIMIT 1',[name]);await guard('SELECT 1 FROM reports WHERE project=? LIMIT 1',[name]);await guard('SELECT 1 FROM budgets WHERE project=? LIMIT 1',[name]);await tx.delete('project_people',where:'project=?',whereArgs:[name]);await tx.delete(section,where:'name=?',whereArgs:[name]);}
+   else if(section=='expense_types'){await guard('SELECT 1 FROM expenses WHERE category=? AND workspace=? LIMIT 1',[name,row['workspace']]);await tx.delete(section,where:'name=? AND workspace=?',whereArgs:[name,row['workspace']]);}
+   else await tx.delete(section,where:'id=?',whereArgs:[id]);
+  });refresh();}catch(e){msg(e);}
+ }
  Future<void> add() async {
   try{switch(section){case 'wallets':await wallet();return;case 'projects':await project();return;case 'reports':await report();return;case 'profile':await profile();return;}
   final name=await ask('Add ${sections[section]}','Name');if(name==null||name.isEmpty)return;
   if(section=='companies'){await db.insert(section,{'name':name});}
-  if(section=='people'){final role=await ask('Person role','Role',initial:'Employee');if(role==null)return;await db.insert(section,{'name':name,'role':role});}
+  if(section=='people'){final role=await choosePersonType();if(role==null)return;await db.insert(section,{'name':name,'role':role});}
   if(section=='expense_types'){final ws=await ask('Workspace','work or personal',initial:'work');if(ws==null)return;if(!['work','personal'].contains(ws)){msg('Use work or personal');return;}await db.insert(section,{'name':name,'workspace':ws});}refresh();
   }catch(e){msg(e);}
  }
@@ -97,14 +122,14 @@ class _ManagementState extends State<Management> {
   if(section=='currency')return db.query('preferences',where:"key='default_currency'");
   return db.query(section,orderBy:'name');
  }
- @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:Text(sections[section]??'Settings')),floatingActionButton:section=='settings'||section=='currency'?null:FloatingActionButton.extended(onPressed:add,icon:Icon(section=='profile'?Icons.edit:Icons.add),label:Text(section=='profile'?'Edit profile':'Add')),body:section=='settings'?ListView(children:[for(final e in sections.entries)ListTile(leading:Icon(e.key=='profile'?Icons.person:e.key=='wallets'?Icons.wallet:e.key=='reports'?Icons.summarize:Icons.settings_outlined),title:Text(e.value),trailing:const Icon(Icons.chevron_right),onTap:()=>go(e.key))]):FutureBuilder<List<Map<String,Object?>>>(future:rows(),builder:(ctx,s){
+ @override Widget build(BuildContext context)=>advancedSection?FinancePage(widget.repo,section):section=='security'?const SecurityPage():section=='analytics'?AnalyticsPage(widget.repo):Scaffold(appBar:AppBar(title:Text(sections[section]??'Settings')),floatingActionButton:section=='settings'||section=='currency'?null:FloatingActionButton.extended(onPressed:add,icon:Icon(section=='profile'?Icons.edit:Icons.add),label:Text(section=='profile'?'Edit profile':'Add')),body:section=='settings'?ListView(children:[for(final e in sections.entries)ListTile(leading:Icon(e.key=='profile'?Icons.person:e.key=='wallets'?Icons.wallet:e.key=='reports'?Icons.summarize:Icons.settings_outlined),title:Text(e.value),trailing:const Icon(Icons.chevron_right),onTap:()=>go(e.key))]):FutureBuilder<List<Map<String,Object?>>>(future:rows(),builder:(ctx,s){
   if(s.hasError)return Center(child:Text('${s.error}'));if(!s.hasData)return const Center(child:CircularProgressIndicator());final data=s.data!;
   return ListView(padding:const EdgeInsets.fromLTRB(12,12,12,90),children:[
    if(section=='profile')...[for(final x in data)ListTile(title:Text((x['key'] as String).replaceFirst('profile_','')),subtitle:Text(x['value'] as String)),FilledButton.icon(onPressed:profile,icon:const Icon(Icons.person),label:Text(data.isEmpty?'Create profile':'Edit profile and companies'))]
-   else if(section=='currency')...[ListTile(title:const Text('Default currency'),subtitle:Text(data.isEmpty?'USD':data.first['value'] as String),onTap:() async {final v=await ask('Default currency','ISO currency code',initial:data.isEmpty?'USD':data.first['value'] as String);if(v!=null&&RegExp(r'^[A-Za-z]{3}$').hasMatch(v)){await pref('default_currency',v.toUpperCase());refresh();}}),const Text('Exchange rate editing and conversion are not yet available.')]
+   else if(section=='currency')...[ListTile(title:const Text('Default currency'),subtitle:Text(data.isEmpty?'USD':data.first['value'] as String),onTap:() async {final v=await ask('Default currency','ISO currency code',initial:data.isEmpty?'USD':data.first['value'] as String);if(v!=null&&RegExp(r'^[A-Za-z]{3}$').hasMatch(v)){await pref('default_currency',v.toUpperCase());refresh();}}),ListTile(title:const Text('Manage currencies'),onTap:()=>go('currencies')),ListTile(title:const Text('Manage exchange rates'),onTap:()=>go('exchange_rates'))]
    else ...[if(data.isEmpty)Text('No ${sections[section]?.toLowerCase()??section} yet. Tap Add to create one.'),for(final x in data)if(section=='wallets')...[
-    WalletFace(row:x),Row(children:[Expanded(child:FilledButton.icon(onPressed:()=>fund(x),icon:const Icon(Icons.add),label:const Text('Add credit'))),const SizedBox(width:8),OutlinedButton.icon(onPressed:()=>wallet(x),icon:const Icon(Icons.edit),label:const Text('Edit'))]),const SizedBox(height:16)
-   ]else Card(child:ListTile(title:Text('${x['name']}'),subtitle:Text(section=='projects'?'${x['company']??'No company'} · ${x['people_count']} people':'${x['project']??x['role']??x['workspace']??''}'),onTap:section=='projects'?()=>project(x):section=='reports'?()=>reportView(x):null,trailing:section=='projects'||section=='reports'?const Icon(Icons.chevron_right):null))]
+    WalletFace(row:x),Row(children:[Expanded(child:FilledButton.icon(onPressed:()=>fund(x),icon:const Icon(Icons.add),label:const Text('Add credit'))),const SizedBox(width:8),OutlinedButton.icon(onPressed:()=>wallet(x),icon:const Icon(Icons.edit),label:const Text('Edit'))]),TextButton.icon(onPressed:()=>deleteRow(x),icon:const Icon(Icons.delete_outline),label:const Text('Delete wallet')),const SizedBox(height:16)
+   ]else Card(child:ListTile(title:Text('${x['name']}'),subtitle:Text(section=='projects'?'${x['company']??'No company'} · ${x['people_count']} people':'${x['project']??x['role']??x['workspace']??''}'),onTap:section=='projects'?()=>project(x):section=='reports'?()=>reportView(x):()=>editRow(x),trailing:PopupMenuButton<String>(onSelected:(v){if(v=='edit'){editRow(x);}else{deleteRow(x);}},itemBuilder:(_)=>const [PopupMenuItem(value:'edit',child:Text('Edit')),PopupMenuItem(value:'delete',child:Text('Delete'))])))]
   ]);
  }));
 }
