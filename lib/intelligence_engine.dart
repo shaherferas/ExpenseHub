@@ -36,10 +36,15 @@ class SmartDeviceAlerts {
     try { return await _channel.invokeMethod<bool>('allowed') ?? false; }
     on PlatformException { return false; } on MissingPluginException { return false; }
   }
-  static Future<void> show(int id) async {
-    try { await _channel.invokeMethod<void>('show', {'id': id}); }
+  static Future<void> show(int id,String key) async {
+    try { await _channel.invokeMethod<void>('show', {'id': id,'key':key}); }
     on PlatformException { /* The in-app alert is still available. */ }
     on MissingPluginException { /* Non-Android platforms keep in-app alerts. */ }
+  }
+  static Future<void> schedule(Map<String,int> alarms)async{
+    try{await _channel.invokeMethod<void>('schedule',{'alarms':alarms});}
+    on PlatformException {/* In-app notifications remain available. */}
+    on MissingPluginException {/* No platform alarm implementation. */}
   }
 }
 
@@ -78,7 +83,7 @@ class IntelligenceEngine {
       if ((await tx.query('smart_notifications', columns: ['id'], where: 'event_key=?', whereArgs: [key], limit: 1)).isNotEmpty) return null;
       return tx.insert('smart_notifications', {'event_key': key, 'title': title, 'body': body, 'created_at': DateTime.now().toUtc().toIso8601String()});
     });
-    if (id != null && await preference('smart_device_alerts') == '1') await SmartDeviceAlerts.show(id);
+    if (id != null && await preference('smart_device_alerts') == '1') await SmartDeviceAlerts.show(id,key);
   }
   Future<void> check({DateTime? now}) async {
     final inFlight = _active;
@@ -142,16 +147,19 @@ class IntelligenceEngine {
       final pockets=await PlannerService(repo).pockets();
       for(final p in pockets){if(p['enabled']==1&&(p['balance_minor'] as int)<(p['threshold_minor'] as int))await publish('pocket:${p['wallet_id']}:$today','Pocket money running low','${p['name']}: ${p['currency']} ${moneyText(p['balance_minor'] as int)}; reminder limit ${moneyText(p['threshold_minor'] as int)}.');}
     }
-    if(await preference('smart_planner_alerts')=='0')return;
+    if(await preference('smart_planner_alerts')=='0'){await SmartDeviceAlerts.schedule({});return;}
     final rows=await db.rawQuery('SELECT p.*,w.name AS wallet_name,w.balance_minor,w.currency AS wallet_currency FROM planned_transactions p LEFT JOIN wallets w ON p.wallet_id=w.id WHERE p.enabled=1 ORDER BY p.due_date');
-    final needed=<int,int>{},wallets=<int,Map<String,Object?>>{};
+    final needed=<int,int>{},wallets=<int,Map<String,Object?>>{};final alarms=<String,int>{};final device=await preference('smart_device_alerts')=='1';
+    Future<void> schedule(String key,DateTime d)async{if(!device||!d.isAfter(now)||alarms.length>=100)return;if((await db.query('smart_notifications',columns:['id'],where:'event_key=?',whereArgs:[key],limit:1)).isEmpty)alarms[key]=d.millisecondsSinceEpoch;}
     for(final p in rows){
       final due=validPlanDate(p['due_date'] as String);if(due==null)continue;final remaining=calendarDaysBetween(now,due),receive=p['direction']=='receive',type=receive?'receiving':'payment',id=p['id'],date=p['due_date'];
+      if(device&&remaining>=0){final lead=addCalendarDays(due,-(p['reminder_days'] as int));if((p['reminder_days'] as int)>0)await schedule('plan:$id:$date:upcoming',DateTime(lead.year,lead.month,lead.day,9));await schedule('plan:$id:$date:due',DateTime(due.year,due.month,due.day,9));final late=addCalendarDays(due,1);await schedule('plan:$id:$date:overdue',DateTime(late.year,late.month,late.day,9));}
       if(remaining<0){await publish('plan:$id:$date:overdue','Overdue $type','${p['name']} · ${p['currency']} ${moneyText(p['amount_minor'] as int)} was due $date. Review the planner.');}
       else if(remaining==0){await publish('plan:$id:$date:due','${receive?'Money expected':'Payment due'} today','${p['name']} · ${p['currency']} ${moneyText(p['amount_minor'] as int)}. Confirm only after the actual transaction.');}
       else if(remaining<=(p['reminder_days'] as int)){await publish('plan:$id:$date:upcoming','Upcoming $type','${p['name']} · ${p['currency']} ${moneyText(p['amount_minor'] as int)} due $date (in $remaining days).');}
       if(!receive&&remaining<=7&&p['balance_minor']!=null&&p['wallet_currency']==p['currency']){final w=p['wallet_id'] as int;wallets[w]=p;needed.update(w,(v)=>v+(p['amount_minor'] as int),ifAbsent:()=>p['amount_minor'] as int);}
     }
+    await SmartDeviceAlerts.schedule(alarms);
     if(await preference('smart_cashflow_alerts')!='0'){
       for(final e in needed.entries){final w=wallets[e.key]!,balance=w['balance_minor'] as int;if(e.value>balance){await publish('cashflow:${e.key}:$today','Upcoming payments exceed wallet balance','${w['wallet_name']}: ${w['currency']} ${moneyText(e.value)} planned (overdue and next 7 days, next occurrence per plan); available ${moneyText(balance)}. Expected receipts are not counted as funds.');}}
     }
@@ -165,7 +173,7 @@ class IntelligenceEngine {
     if (any(['transfer','delete','add expense','create','record','save expense','احذف','حول','حوّل','سجل','سجّل','أضف','اضف','انشئ','أنشئ'])) return 'help';
     if(any(['pocket money','pocket wallet','مصروف جيب','مصروف الجيب']))return 'pocket';
     if(any(['recurring','recurrent','متكرر','متكررة']))return 'recurring';
-    if(any(['upcoming receiving','expected income','upcoming income','قبض قادم','واردات قادمة']))return 'receiving';
+    if(any(['upcoming receiving','expected receiving','expected income','upcoming income','قبض قادم','واردات قادمة']))return 'receiving';
     if(any(['upcoming','planned','due','قادم','مستحق']))return 'upcoming';
     if (any(['wallet','balance','محفظ','رصيد','أرصدة'])) return 'wallets';
     if (any(['budget','ميزان','موازنة'])) return 'budgets';

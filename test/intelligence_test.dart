@@ -7,6 +7,7 @@ import 'package:expensehub/planner_service.dart';
 import 'package:expensehub/assistant_actions.dart';
 
 void main(){
+  TestWidgetsFlutterBinding.ensureInitialized();
   test('local model outputs must exactly match a read-only intent', () {
     expect(ModelIntentRouter.parseIntent('wallets'), 'wallets');
     expect(ModelIntentRouter.parseIntent('<think>think</think>month'), 'month');

@@ -8,7 +8,7 @@ Offline-first Flutter work and personal expense tracker. Local SQLite, local acc
 - Smart notification inbox: deduplicated 80% and 100% budget warnings using available dated currency conversion; missing rates are identified.
 - Automation CRUD: daily, weekly and monthly reminders, wallet low-balance and budget threshold rules. Rules create notifications, never financial transactions.
 - Android notifications are opt-in and contain no financial details on the lock screen.
-- Checks run on app opening/unlock, returning from financial management and every three minutes while open. No closed-app scheduling or exact alarms in this version. Rules missed while the app is closed catch up for the current period only.
+- Checks run on app opening/unlock, returning from financial management and every three minutes while open. Planner reminders opt into inexact, privacy-safe Android alarms around 9 AM; reboot restores future schedules. Android battery policy and force-stop can delay or prevent delivery.
 - Schema 7 includes automation rules and notification history. Existing schema-5 and schema-6 encrypted backups remain importable.
 - Optional on-device GGUF intent routing via llama.cpp; recommended Qwen3 0.6B Q4_K_M. Import the model from local storage, without network access. The quick rule-based assistant remains available without it. Model weights are excluded from backups. Android 8+ is required for the native inference plugin.
 

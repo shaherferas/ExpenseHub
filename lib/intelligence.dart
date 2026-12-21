@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'auth.dart';
-import 'store.dart';
 import 'intelligence_engine.dart';
 import 'local_model.dart';
 import 'planner.dart';
@@ -54,11 +53,12 @@ class _SmartInboxState extends State<SmartInbox> {
     if(mounted)setState(()=>budget=yes);
     if(yes)await check();
   }
-  Future<void> setExtra(String key,bool yes)async{await widget.engine.setPreference(key,yes?'1':'0');if(mounted)setState((){if(key=='smart_planner_alerts')planner=yes;if(key=='smart_pocket_alerts')pocket=yes;if(key=='smart_cashflow_alerts')cashflow=yes;});if(yes)await check();}
+  Future<void> setExtra(String key,bool yes)async{await widget.engine.setPreference(key,yes?'1':'0');if(mounted)setState((){if(key=='smart_planner_alerts')planner=yes;if(key=='smart_pocket_alerts')pocket=yes;if(key=='smart_cashflow_alerts')cashflow=yes;});if(key=='smart_planner_alerts'&&!yes){await SmartDeviceAlerts.schedule({});}else if(yes){await check();}}
   Future<void> setDevice(bool yes) async {
     final ok=!yes||await SmartDeviceAlerts.request();
     await widget.engine.setPreference('smart_device_alerts',yes&&ok?'1':'0');
     if(mounted)setState((){device=yes&&ok;error=yes&&!ok?'Android notifications are unavailable or permission was not granted. In-app alerts still work.':'';});
+    if(!yes||!ok){await SmartDeviceAlerts.schedule({});}else{await check();}
   }
   Future<void> mark(int? id,{bool archive=false}) async {
     await widget.engine.db.update('smart_notifications',{'read':1,if(archive)'archived':1},where:id==null?'archived=0':'id=?',whereArgs:id==null?null:[id]);
@@ -68,7 +68,7 @@ class _SmartInboxState extends State<SmartInbox> {
     appBar: AppBar(title: const Text('Smart notifications'),actions:[IconButton(onPressed:check,icon:const Icon(Icons.refresh),tooltip:'Check now'),PopupMenuButton<String>(onSelected:(v)=>mark(null,archive:v=='clear'),itemBuilder:(_)=>const [PopupMenuItem(value:'read',child:Text('Mark all read')),PopupMenuItem(value:'clear',child:Text('Archive all'))])]),
     body: ListView(padding: const EdgeInsets.all(12),children:[
       Card(child:Column(children:[SwitchListTile(value:budget,onChanged:settingsReady?setBudget:null,title:const Text('Budget alerts'),subtitle:const Text('80% and full budget limit')),SwitchListTile(value:planner,onChanged:settingsReady?(v)=>setExtra('smart_planner_alerts',v):null,title:const Text('Upcoming, due and overdue items')),SwitchListTile(value:pocket,onChanged:settingsReady?(v)=>setExtra('smart_pocket_alerts',v):null,title:const Text('Pocket money low balance')),SwitchListTile(value:cashflow,onChanged:settingsReady?(v)=>setExtra('smart_cashflow_alerts',v):null,title:const Text('Upcoming payment shortfalls')),SwitchListTile(value:device,onChanged:settingsReady?setDevice:null,title:const Text('Device alerts'),subtitle:const Text('Privacy-safe Android notifications; details stay in the app'))])),
-      const Padding(padding:EdgeInsets.all(8),child:Text('Rules are checked while ExpenseHub is open, after financial changes or when you unlock. Closed-app scheduling is not enabled yet.')),
+      const Padding(padding:EdgeInsets.all(8),child:Text('Upcoming money reminders also use Android alarms at about 9 AM when device alerts are enabled. Android can delay alarms. Balance and budget checks run while the app is open or when unlocked.')),
       if(error.isNotEmpty)Padding(padding:const EdgeInsets.all(8),child:Text(error,style:TextStyle(color:Theme.of(context).colorScheme.error))),
       FutureBuilder<List<Map<String,Object?>>>(future:rows,builder:(_,s){
         if(s.hasError)return Text('Could not load notifications: ${s.error}');
