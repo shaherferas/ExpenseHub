@@ -2,7 +2,7 @@
 
 Offline-first Flutter work and personal expense tracker. Local SQLite, local account security, wallets, currency conversion, expense and project records, savings, budgets, reports and encrypted full-data backups.
 
-## Offline Intelligence Center (v0.7.0)
+## Offline Intelligence Center
 
 - Rule-based assistant: read-only English/Arabic shortcuts for recorded expenses, wallet balances, savings, budgets and spending summaries. No model or internet required.
 - Smart notification inbox: deduplicated 80% and 100% budget warnings using available dated currency conversion; missing rates are identified.
@@ -10,7 +10,7 @@ Offline-first Flutter work and personal expense tracker. Local SQLite, local acc
 - Android notifications are opt-in and contain no financial details on the lock screen.
 - Checks run on app opening/unlock, returning from financial management and every three minutes while open. No closed-app scheduling or exact alarms in this version. Rules missed while the app is closed catch up for the current period only.
 - Schema 7 includes automation rules and notification history. Existing schema-5 and schema-6 encrypted backups remain importable.
-- Qwen/GGUF language-model inference is the next stage; this release's assistant is explicitly rule-based.
+- Optional on-device GGUF intent routing via llama.cpp; recommended Qwen3 0.6B Q4_K_M. Import the model from local storage, without network access. The quick rule-based assistant remains available without it. Model weights are excluded from backups. Android 8+ is required for the native inference plugin.
 
 ## Build
 

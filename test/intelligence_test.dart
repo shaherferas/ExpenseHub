@@ -2,8 +2,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:expensehub/store.dart';
 import 'package:expensehub/intelligence_engine.dart';
+import 'package:expensehub/local_model.dart';
 
 void main(){
+  test('local model outputs must exactly match a read-only intent', () {
+    expect(ModelIntentRouter.parseIntent('wallets'), 'wallets');
+    expect(ModelIntentRouter.parseIntent('<think>think</think>month'), 'month');
+    expect(ModelIntentRouter.parseIntent('delete expense'), isNull);
+    expect(ModelIntentRouter.parseIntent('wallets; DROP TABLE wallets'), isNull);
+    expect(ModelIntentRouter.parseIntent('maybe month'), isNull);
+  });
   test('monthly reminders clamp to shorter months and weekly keys are stable', (){
     expect(reminderOccurrence('monthly',31,DateTime(2026,2,27)),isNull);
     expect(reminderOccurrence('monthly',31,DateTime(2026,2,28)),'2026-02');

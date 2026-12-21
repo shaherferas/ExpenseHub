@@ -2,7 +2,7 @@ name: Build ExpenseHub APK
 on:
   workflow_dispatch:
   push:
-    branches: [main, master]
+    branches: [main, master, feature/offline-gguf]
 permissions:
   contents: read
 jobs:
@@ -57,6 +57,7 @@ jobs:
                   s=s.replace('@android:style/'+old,new).replace('android:style/'+old,new)
               f.write_text(s)
           app = pathlib.Path('android/app/build.gradle.kts')
+          app.write_text(app.read_text().replace('minSdk = flutter.minSdkVersion', 'minSdk = maxOf(flutter.minSdkVersion, 26)'))
           app.write_text(app.read_text()+'\nandroid { buildTypes { getByName("release") { isMinifyEnabled = false; isShrinkResources = false } } }\ndependencies { implementation("androidx.appcompat:appcompat:1.7.0") }\n')
           PY
       - name: Install dependencies
