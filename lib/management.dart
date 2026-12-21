@@ -39,7 +39,7 @@ class _ManagementState extends State<Management> {
  }
  Future<void> wallet([Map<String,Object?>? row]) async {
   final companies=await db.query('companies',orderBy:'name');
-  final used=row!=null&&((await db.query('expenses',where:'wallet_id=?',whereArgs:[row['id']],limit:1)).isNotEmpty||(await db.query('wallet_funds',where:'wallet_id=?',whereArgs:[row['id']],limit:1)).isNotEmpty||(await db.query('savings',where:'wallet_id=?',whereArgs:[row['id']],limit:1)).isNotEmpty||(await db.query('wallet_transfers',where:'from_wallet=? OR to_wallet=?',whereArgs:[row['id'],row['id']],limit:1)).isNotEmpty);
+  final used=row!=null&&((await db.query('expenses',where:'wallet_id=?',whereArgs:[row['id']],limit:1)).isNotEmpty||(await db.query('wallet_funds',where:'wallet_id=?',whereArgs:[row['id']],limit:1)).isNotEmpty||(await db.query('savings',where:'wallet_id=?',whereArgs:[row['id']],limit:1)).isNotEmpty||(await db.query('wallet_transfers',where:'from_wallet=? OR to_wallet=?',whereArgs:[row['id'],row['id']],limit:1)).isNotEmpty||(await db.query('planned_transactions',where:'wallet_id=?',whereArgs:[row['id']],limit:1)).isNotEmpty||(await db.query('pocket_money',where:'wallet_id=?',whereArgs:[row['id']],limit:1)).isNotEmpty);
   if(!mounted)return;
   String name=row?['name'] as String? ?? '', currency=row?['currency'] as String? ?? 'USD', details=row?['details'] as String? ?? '';
   int? company=row?['company_id'] as int?;
@@ -100,7 +100,7 @@ class _ManagementState extends State<Management> {
   try{await db.transaction((tx)async{
    Future<void> guard(String sql,List<Object?> args)async{if((await tx.rawQuery(sql,args)).isNotEmpty)throw StateError('Record is in use');}
    final id=row['id'],name=row['name'];
-   if(section=='wallets'){await guard('SELECT 1 FROM expenses WHERE wallet_id=? LIMIT 1',[id]);await guard('SELECT 1 FROM wallet_funds WHERE wallet_id=? LIMIT 1',[id]);await guard('SELECT 1 FROM savings WHERE wallet_id=? LIMIT 1',[id]);await guard('SELECT 1 FROM wallet_transfers WHERE from_wallet=? OR to_wallet=? LIMIT 1',[id,id]);}
+   if(section=='wallets'){await guard('SELECT 1 FROM expenses WHERE wallet_id=? LIMIT 1',[id]);await guard('SELECT 1 FROM wallet_funds WHERE wallet_id=? LIMIT 1',[id]);await guard('SELECT 1 FROM savings WHERE wallet_id=? LIMIT 1',[id]);await guard('SELECT 1 FROM wallet_transfers WHERE from_wallet=? OR to_wallet=? LIMIT 1',[id,id]);await guard('SELECT 1 FROM planned_transactions WHERE wallet_id=? LIMIT 1',[id]);}
    if(section=='companies'){await guard('SELECT 1 FROM wallets WHERE company_id=? LIMIT 1',[id]);await guard('SELECT 1 FROM projects WHERE company_id=? LIMIT 1',[id]);await tx.delete('profile_companies',where:'company_id=?',whereArgs:[id]);}
    if(section=='people'){await guard('SELECT 1 FROM expenses WHERE person_id=? LIMIT 1',[id]);await guard('SELECT 1 FROM project_people WHERE person_id=? LIMIT 1',[id]);}
    if(section=='reports')await guard('SELECT 1 FROM expenses WHERE report_id=? LIMIT 1',[id]);

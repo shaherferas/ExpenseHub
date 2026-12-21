@@ -18,10 +18,10 @@ class SqliteRepository implements ExpenseRepository {
   SqliteRepository(this.db);
   static Future<SqliteRepository> open() async {
     if (Platform.isWindows || Platform.isLinux) { sqfliteFfiInit(); databaseFactory = databaseFactoryFfi; }
-    final db = await openDatabase(p.join(await getDatabasesPath(),'expensehub.db'), version:7,onUpgrade:(db,old,v) async { if(old<2) await upgrade(db); if(old<3) await upgrade3(db); if(old<4) await upgrade4(db); if(old<5) await upgrade5(db); if(old<6) await upgrade6(db); if(old<7) await upgrade7(db); },onCreate:(db,v) async {
+    final db = await openDatabase(p.join(await getDatabasesPath(),'expensehub.db'), version:8,onUpgrade:(db,old,v) async { if(old<2) await upgrade(db); if(old<3) await upgrade3(db); if(old<4) await upgrade4(db); if(old<5) await upgrade5(db); if(old<6) await upgrade6(db); if(old<7) await upgrade7(db); if(old<8) await upgrade8(db); },onCreate:(db,v) async {
       await db.execute("CREATE TABLE expenses(id TEXT PRIMARY KEY, workspace TEXT NOT NULL, owner_id TEXT NOT NULL DEFAULT 'local', description TEXT NOT NULL, amount_minor INTEGER NOT NULL CHECK(amount_minor > 0), currency TEXT NOT NULL, category TEXT NOT NULL, project TEXT NOT NULL, source TEXT NOT NULL, date TEXT NOT NULL, notes TEXT NOT NULL, updated_at TEXT NOT NULL)");
       await db.execute('CREATE TABLE projects(name TEXT PRIMARY KEY)');
-      await db.execute('CREATE INDEX expense_workspace_date ON expenses(workspace,date)'); await upgrade(db); await upgrade3(db); await upgrade4(db); await upgrade5(db); await upgrade6(db); await upgrade7(db);
+      await db.execute('CREATE INDEX expense_workspace_date ON expenses(workspace,date)'); await upgrade(db); await upgrade3(db); await upgrade4(db); await upgrade5(db); await upgrade6(db); await upgrade7(db); await upgrade8(db);
     });
     return SqliteRepository(db);
   }
@@ -73,6 +73,16 @@ class SqliteRepository implements ExpenseRepository {
     await db.execute("CREATE TABLE automation_rules(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('daily','weekly','monthly','wallet_low','budget_threshold')), target_id INTEGER, threshold INTEGER NOT NULL DEFAULT 0, day INTEGER NOT NULL DEFAULT 1, message TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)))");
     await db.execute("CREATE TABLE smart_notifications(id INTEGER PRIMARY KEY AUTOINCREMENT, event_key TEXT NOT NULL UNIQUE, title TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL, read INTEGER NOT NULL DEFAULT 0 CHECK(read IN (0,1)), archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1)))");
     await db.execute('CREATE INDEX smart_notifications_unread ON smart_notifications(archived,read,created_at)');
+  }
+  static Future<void> upgrade8(Database db) async {
+    await db.execute("CREATE TABLE pocket_money(wallet_id INTEGER PRIMARY KEY,threshold_minor INTEGER NOT NULL CHECK(threshold_minor>=0),enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)))");
+    await db.execute("CREATE TABLE planned_transactions(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, direction TEXT NOT NULL CHECK(direction IN ('spend','receive')), workspace TEXT NOT NULL CHECK(workspace IN ('work','personal')), wallet_id INTEGER NOT NULL, currency TEXT NOT NULL, amount_minor INTEGER NOT NULL CHECK(amount_minor>0), category TEXT NOT NULL DEFAULT 'Other', due_date TEXT NOT NULL, anchor_day INTEGER NOT NULL CHECK(anchor_day BETWEEN 1 AND 31), recurrence TEXT NOT NULL CHECK(recurrence IN ('once','daily','weekly','monthly','yearly')), reminder_days INTEGER NOT NULL DEFAULT 3 CHECK(reminder_days BETWEEN 0 AND 30), notes TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)))");
+    await db.execute("CREATE TABLE planned_history(id INTEGER PRIMARY KEY AUTOINCREMENT, plan_id INTEGER NOT NULL, name TEXT NOT NULL, direction TEXT NOT NULL, currency TEXT NOT NULL, amount_minor INTEGER NOT NULL, due_date TEXT NOT NULL, resolved_at TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('recorded','skipped')), expense_id TEXT, fund_id INTEGER, UNIQUE(plan_id,due_date))");
+    await db.execute("CREATE TABLE assistant_messages(id INTEGER PRIMARY KEY AUTOINCREMENT,workspace TEXT NOT NULL CHECK(workspace IN ('work','personal')),role TEXT NOT NULL CHECK(role IN ('user','assistant')),content TEXT NOT NULL,created_at TEXT NOT NULL)");
+    await db.execute('CREATE INDEX planned_due ON planned_transactions(enabled,due_date)');
+    await db.execute('CREATE INDEX assistant_workspace ON assistant_messages(workspace,id)');
+    await db.execute("CREATE TRIGGER remove_pocket_wallet AFTER DELETE ON wallets BEGIN DELETE FROM pocket_money WHERE wallet_id=OLD.id; UPDATE automation_rules SET enabled=0,target_id=NULL WHERE kind='wallet_low' AND target_id=OLD.id; END");
+    await db.execute("CREATE TRIGGER disable_deleted_budget_rules AFTER DELETE ON budgets BEGIN UPDATE automation_rules SET enabled=0,target_id=NULL WHERE kind='budget_threshold' AND target_id=OLD.id; END");
   }
   Future<void> changeTransfer(Map<String,Object?> value,{int? id}) async {
     await db.transaction((tx) async {

@@ -4,7 +4,7 @@ Offline-first Flutter work and personal expense tracker. Local SQLite, local acc
 
 ## Offline Intelligence Center
 
-- Rule-based assistant: read-only English/Arabic shortcuts for recorded expenses, wallet balances, savings, budgets and spending summaries. No model or internet required.
+- Conversational local GGUF assistant with saved history by workspace, streaming responses and bounded context. Quick rule-based fallback works without model weights.
 - Smart notification inbox: deduplicated 80% and 100% budget warnings using available dated currency conversion; missing rates are identified.
 - Automation CRUD: daily, weekly and monthly reminders, wallet low-balance and budget threshold rules. Rules create notifications, never financial transactions.
 - Android notifications are opt-in and contain no financial details on the lock screen.
@@ -19,3 +19,11 @@ Run the Android workflow under GitHub Actions and download the ExpenseHub-Androi
 ## Architecture
 
 `ExpenseRepository` is the persistence boundary; `SqliteRepository` is the local implementation. `IntelligenceEngine` uses read-only reports, validated local rules, and a deduplicated notification table. It has no network access or AI provider credentials.
+
+## v0.8.1
+
+- Review and confirm assistant action drafts for expense, wallet credit, transfer, savings, budget, planned spending/receiving, pocket money and reminders.
+- Pocket money uses normal wallets with a configurable low-balance alert.
+- Upcoming spending and receiving, with daily/weekly/monthly/yearly recurrence, action history, explicit recording or skipping, and month-end clamping. Planning never changes the balance.
+- Smart alerts for upcoming, due, overdue, low pocket money and seven-day wallet shortfalls, excluding unreceived funds.
+- Schema 8 backs up planner entries, resolved occurrence history, pocket settings and chat history; schema 5–7 backups remain importable.
