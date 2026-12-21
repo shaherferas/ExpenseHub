@@ -11,7 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import 'store.dart';
 
 // Stable, explicit whitelist. Auth secrets live separately in device secure storage.
-const backupTables=['currencies','people_types','companies','people','vendors','expense_types','projects','wallets','profile_companies','preferences','project_people','reports','exchange_rates','budgets','wallet_funds','savings','expenses','wallet_transfers'];
+const backupTables=['currencies','people_types','companies','people','vendors','expense_types','projects','wallets','profile_companies','preferences','project_people','reports','exchange_rates','budgets','wallet_funds','savings','expenses','wallet_transfers','automation_rules','smart_notifications'];
 const maxBackupBytes=100*1024*1024;
 Future<SecretKey> backupKey(String password,List<int> salt)=>Pbkdf2(macAlgorithm:Hmac.sha256(),iterations:210000,bits:256).deriveKey(secretKey:SecretKey(utf8.encode(password)),nonce:salt);
 Future<Uint8List> encryptBackup(Map<String,Object?> args) async {
@@ -67,7 +67,7 @@ class _BackupPageState extends State<BackupPage>{
    for(final e in tables['expenses']!){final ids=<String>[];for(final path in (jsonDecode(e['attachments'] as String) as List)){ids.add(await add(path as String));}e['attachments']=jsonEncode(ids);}
    for(final w in tables['wallets']!){final cover=w['cover'] as String?;if(cover!=null)w['cover']=await add(cover);}
    update('Encrypting backup…');
-   final payload=jsonEncode({'format':'ExpenseHub.data','schema':6,'created':DateTime.now().toUtc().toIso8601String(),'tables':tables,'files':files});
+   final payload=jsonEncode({'format':'ExpenseHub.data','schema':7,'created':DateTime.now().toUtc().toIso8601String(),'tables':tables,'files':files});
    final bytes=await compute(encryptBackup,{'payload':payload,'password':pass});
    if(bytes.length>maxBackupBytes)throw const FormatException('Backup exceeds the 100 MB file limit.');
    update('Choose where to save your backup.');
@@ -86,9 +86,10 @@ class _BackupPageState extends State<BackupPage>{
    final input=File(path);if(await input.length()>maxBackupBytes)throw const FormatException('Backup exceeds the 100 MB file limit.');
    final text=await compute(decryptBackup,{'bytes':await input.readAsBytes(),'password':pass});
    final data=jsonDecode(text) as Map;
-   if(data['format']!='ExpenseHub.data'||![5,6].contains(data['schema']))throw const FormatException('This backup requires a compatible ExpenseHub version.');
+   if(data['format']!='ExpenseHub.data'||![5,6,7].contains(data['schema']))throw const FormatException('This backup requires a compatible ExpenseHub version.');
    final source=data['tables'] as Map,files=data['files'] as Map;
    if(data['schema']==5&&!source.containsKey('wallet_transfers'))source['wallet_transfers']=[];
+   if(data['schema']==5||data['schema']==6){source['automation_rules']=[];source['smart_notifications']=[];}
    if(source.length!=backupTables.length||!backupTables.every(source.containsKey))throw const FormatException('Backup is missing required tables.');
    final db=widget.repo.db;final tables=<String,List<Map<String,Object?>>>{};
    for(final t in backupTables){
@@ -120,7 +121,7 @@ class _BackupPageState extends State<BackupPage>{
  }
  @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Backup & restore')),body:ListView(padding:const EdgeInsets.all(20),children:[
  const Text('Full local data backup',style:TextStyle(fontSize:22,fontWeight:FontWeight.bold)),const SizedBox(height:8),
- const Text('Includes expenses, wallets and funding, companies, projects, people, vendors, reports, currencies, exchange rates, budgets, savings, profile data, receipt attachments and wallet covers. Passwords, PINs, biometric settings and login tokens are not exported.'),
+ const Text('Includes expenses, wallets and funding, companies, projects, people, vendors, reports, currencies, exchange rates, budgets, savings, profile data, automations, notification history, receipt attachments and wallet covers. Passwords, PINs, biometric settings and login tokens are not exported.'),
  const SizedBox(height:20),FilledButton.icon(onPressed:busy?null:exportData,icon:const Icon(Icons.file_upload_outlined),label:const Text('Export full backup')),OutlinedButton.icon(onPressed:busy?null:importData,icon:const Icon(Icons.file_download_outlined),label:const Text('Import full backup')),if(busy)const LinearProgressIndicator(),if(status.isNotEmpty)Padding(padding:const EdgeInsets.only(top:16),child:Text(status)),const SizedBox(height:16),const Text('Backups are password-encrypted. Restore replaces current records; keep a separate backup before importing. Maximum backup file size: 100 MB.')
  ]));
 }

@@ -1,12 +1,21 @@
-# ExpenseHub v0.1
+# ExpenseHub
 
-Offline Flutter work and personal expense tracker. Local SQLite, projects, expense CRUD, payment-source labels, search and category totals by currency. No SAP, server or authentication.
+Offline-first Flutter work and personal expense tracker. Local SQLite, local account security, wallets, currency conversion, expense and project records, savings, budgets, reports and encrypted full-data backups.
+
+## Offline Intelligence Center (v0.7.0)
+
+- Rule-based assistant: read-only English/Arabic shortcuts for recorded expenses, wallet balances, savings, budgets and spending summaries. No model or internet required.
+- Smart notification inbox: deduplicated 80% and 100% budget warnings using available dated currency conversion; missing rates are identified.
+- Automation CRUD: daily, weekly and monthly reminders, wallet low-balance and budget threshold rules. Rules create notifications, never financial transactions.
+- Android notifications are opt-in and contain no financial details on the lock screen.
+- Checks run on app opening/unlock, returning from financial management and every three minutes while open. No closed-app scheduling or exact alarms in this version. Rules missed while the app is closed catch up for the current period only.
+- Schema 7 includes automation rules and notification history. Existing schema-5 and schema-6 encrypted backups remain importable.
+- Qwen/GGUF language-model inference is the next stage; this release's assistant is explicitly rule-based.
 
 ## Build
-Run the Android workflow under GitHub Actions and download the ExpenseHub-Android artifact. Locally, run `flutter create --platforms=android .`, `flutter pub get`, and `flutter build apk --debug`.
+
+Run the Android workflow under GitHub Actions and download the ExpenseHub-Android-arm64-release artifact. The workflow generates the Android platform and installs the biometric activity, privacy-safe native notification channel, launcher icon, and OCR configuration. It runs Flutter analysis and unit tests before building.
 
 ## Architecture
-ExpenseRepository is the persistence boundary; SqliteRepository is the local implementation. ErpAdapter is an extension contract. Multi-user authentication, authorization and sync are future work.
 
-## Limitations
-Initial development build, not a full clone. Payment sources are labels, not account balances. Receipts, reimbursements, backups and exports are future work. Debug signing is for testing only.
+`ExpenseRepository` is the persistence boundary; `SqliteRepository` is the local implementation. `IntelligenceEngine` uses read-only reports, validated local rules, and a deduplicated notification table. It has no network access or AI provider credentials.

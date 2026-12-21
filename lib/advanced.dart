@@ -25,7 +25,7 @@ class _FinancePageState extends State<FinancePage>{
  String get section=>widget.section;
  void msg(Object e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));}
  void refresh(){if(mounted)setState((){});}
- Future<String?> ask(String label,{String initial=''})async{String v=initial;return showDialog<String>(context:context,builder:(c)=>AlertDialog(title:Text(label),content:TextFormField(onTapOutside:(_)=>FocusManager.instance.primaryFocus?.unfocus(),initialValue:initial,onChanged:(s)=>v=s,autofocus:true),actions:[TextButton(onPressed:()=>Navigator.pop(c),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,v.trim()),child:const Text('Save'))]));}
+ Future<String?> ask(String label,{String initial=''})async{String v=initial;return showDialog<String>(context:context,builder:(c)=>AlertDialog(title:Text(label),content:TextFormField(onTapOutside:(_)=>FocusManager.instance.primaryFocus?.unfocus(),initialValue:initial,onChanged:(s)=>v=s,autofocus:false),actions:[TextButton(onPressed:()=>Navigator.pop(c),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,v.trim()),child:const Text('Save'))]));}
  Future<void> edit([Map<String,Object?>? row]) async {
   try{
    if(section=='currencies'){

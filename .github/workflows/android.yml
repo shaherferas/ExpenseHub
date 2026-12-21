@@ -47,9 +47,10 @@ jobs:
           manifest = root / 'AndroidManifest.xml'
           s = manifest.read_text().replace('<application', '<uses-permission android:name="android.permission.USE_BIOMETRIC"/>\n    <application', 1)
           s = s.replace('<application', '<application android:allowBackup="false"', 1)
+          s = s.replace('<application', '<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <application', 1)
           manifest.write_text(s)
           for f in root.rglob('MainActivity.kt'):
-              f.write_text(f.read_text().replace('FlutterActivity','FlutterFragmentActivity'))
+              f.write_text(pathlib.Path('android_support/MainActivity.kt').read_text())
           for f in (root / 'res').glob('values*/styles.xml'):
               s=f.read_text()
               for old,new in [('Theme.Light.NoTitleBar','Theme.AppCompat.Light.NoActionBar'),('Theme.Black.NoTitleBar','Theme.AppCompat.NoActionBar')]:
@@ -90,6 +91,8 @@ jobs:
           EOF
       - name: Analyze source
         run: flutter analyze --no-fatal-infos --no-fatal-warnings lib
+      - name: Offline intelligence tests
+        run: flutter test test/intelligence_test.dart
       - name: Build environment diagnostics
         run: flutter doctor -v
       - name: Build installable APK
