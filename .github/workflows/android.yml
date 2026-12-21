@@ -2,7 +2,7 @@ name: Build ExpenseHub APK
 on:
   workflow_dispatch:
   push:
-    branches: [main, master]
+    branches: [main, master, feature/offline-gguf]
 permissions:
   contents: read
 jobs:
@@ -48,6 +48,8 @@ jobs:
           s = manifest.read_text().replace('<application', '<uses-permission android:name="android.permission.USE_BIOMETRIC"/>\n    <application', 1)
           s = s.replace('<application', '<application android:allowBackup="false"', 1)
           s = s.replace('<application', '<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <application', 1)
+          s = s.replace('<application', '<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>\n    <application', 1)
+          s = s.replace('</application>', '<receiver android:name=".SmartAlarmReceiver" android:exported="false"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/></intent-filter></receiver>\n    </application>', 1)
           manifest.write_text(s)
           for f in root.rglob('MainActivity.kt'):
               f.write_text(pathlib.Path('android_support/MainActivity.kt').read_text())
@@ -57,6 +59,7 @@ jobs:
                   s=s.replace('@android:style/'+old,new).replace('android:style/'+old,new)
               f.write_text(s)
           app = pathlib.Path('android/app/build.gradle.kts')
+          app.write_text(app.read_text().replace('minSdk = flutter.minSdkVersion', 'minSdk = maxOf(flutter.minSdkVersion, 26)'))
           app.write_text(app.read_text()+'\nandroid { buildTypes { getByName("release") { isMinifyEnabled = false; isShrinkResources = false } } }\ndependencies { implementation("androidx.appcompat:appcompat:1.7.0") }\n')
           PY
       - name: Install dependencies

@@ -1,73 +1,132 @@
 package com.expensehub.expensehub
 
 import android.Manifest
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import org.json.JSONObject
 
 class MainActivity : FlutterFragmentActivity() {
     private val channel = "expensehub/smart_notifications"
-    private val notificationChannel = "expensehub_smart"
     private val permissionRequest = 7134
     private var permissionResult: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channel).setMethodCallHandler { call, result ->
-            when (call.method) {
-                "allowed" -> result.success(allowed())
-                "request" -> {
-                    if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                        if (permissionResult != null) { result.error("busy", "Permission request already active", null) }
-                        else { permissionResult = result; requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), permissionRequest) }
-                    } else { result.success(allowed()) }
+            try {
+                when (call.method) {
+                    "allowed" -> result.success(SmartAlarms.allowed(this))
+                    "request" -> {
+                        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                            if (permissionResult != null) result.error("busy", "Permission request already active", null)
+                            else { permissionResult = result; requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), permissionRequest) }
+                        } else result.success(SmartAlarms.allowed(this))
+                    }
+                    "show" -> {
+                        val id = call.argument<Int>("id")
+                        val key = call.argument<String>("key")
+                        if (id == null) result.error("invalid", "Missing notification ID", null)
+                        else { SmartAlarms.deliver(this, id, key); result.success(null) }
+                    }
+                    "schedule" -> {
+                        val raw = call.argument<Map<*, *>>("alarms") ?: emptyMap<String, Long>()
+                        val alarms = raw.entries.mapNotNull { entry ->
+                            val key = entry.key as? String
+                            val whenAt = (entry.value as? Number)?.toLong()
+                            if (key == null || whenAt == null || key.length > 200) null else key to whenAt
+                        }.take(100).toMap()
+                        SmartAlarms.sync(this, alarms)
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
                 }
-                "show" -> {
-                    val id = call.argument<Int>("id")
-                    if (id == null) result.error("invalid", "Missing notification ID", null)
-                    else { if (allowed()) showNotification(id); result.success(null) }
-                }
-                else -> result.notImplemented()
-            }
+            } catch (e: Exception) { result.error("notifications", e.message ?: "Notification operation failed", null) }
         }
-    }
-
-    private fun allowed(): Boolean {
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false
-        return getSystemService(NotificationManager::class.java).areNotificationsEnabled()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == permissionRequest) {
-            permissionResult?.success(allowed())
-            permissionResult = null
+            permissionResult?.success(SmartAlarms.allowed(this));permissionResult = null
         }
     }
+}
 
-    private fun showNotification(id: Int) {
-        val manager = getSystemService(NotificationManager::class.java)
+/** Stores only opaque schedule keys and epoch timestamps, never financial details. */
+object SmartAlarms {
+    private const val channel = "expensehub_smart"
+    private const val action = "com.expensehub.expensehub.PLAN_REMINDER"
+    private fun prefs(c: Context) = c.getSharedPreferences("expensehub_local_alarms", Context.MODE_PRIVATE)
+    private fun pending(c: Context, key: String): PendingIntent {
+        val intent = Intent(c, SmartAlarmReceiver::class.java).setAction(action).setData(Uri.Builder().scheme("expensehub").authority("reminder").appendPath(key).build()).putExtra("key", key)
+        return PendingIntent.getBroadcast(c, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    }
+    private fun read(c: Context): Map<String,Long> {
+        val obj = JSONObject(prefs(c).getString("schedule", "{}") ?: "{}")
+        return obj.keys().asSequence().associateWith { obj.getLong(it) }
+    }
+    fun allowed(c: Context): Boolean {
+        if (Build.VERSION.SDK_INT >= 33 && c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false
+        return c.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+    }
+    @Synchronized fun sync(c: Context, requested: Map<String, Long>) {
+        val manager = c.getSystemService(AlarmManager::class.java)
+        val fired = prefs(c).getStringSet("fired", emptySet()) ?: emptySet()
+        val valid = if (allowed(c)) requested.filter { it.value > System.currentTimeMillis() && !fired.contains(it.key) } else emptyMap()
+        val previous = read(c)
+        previous.keys.filter { !valid.containsKey(it) || valid[it] != previous[it] }.forEach { manager.cancel(pending(c,it)) }
+        valid.forEach { (key,time) -> if (previous[key] != time) manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, pending(c,key)) }
+        prefs(c).edit().putString("schedule",JSONObject(valid).toString()).apply()
+    }
+    @Synchronized fun restore(c: Context) {
+        val schedule = read(c)
+        prefs(c).edit().remove("schedule").apply()
+        sync(c,schedule)
+    }
+    @Synchronized fun onAlarm(c: Context, key: String) {
+        val expected = read(c)
+        if (!expected.containsKey(key)) return
+        prefs(c).edit().putString("schedule",JSONObject(expected - key).toString()).apply()
+        deliver(c,key.hashCode(),key)
+    }
+    @Synchronized fun deliver(c: Context, id: Int, key: String?) {
+        if (!allowed(c)) return
+        val fired = prefs(c).getStringSet("fired", emptySet())?.toMutableSet() ?: mutableSetOf()
+        if (key != null && fired.contains(key)) return
+        val manager = c.getSystemService(NotificationManager::class.java)
         val builder = if (Build.VERSION.SDK_INT >= 26) {
-            manager.createNotificationChannel(NotificationChannel(notificationChannel, "ExpenseHub reminders", NotificationManager.IMPORTANCE_DEFAULT))
-            Notification.Builder(this, notificationChannel)
+            manager.createNotificationChannel(NotificationChannel(channel, "ExpenseHub reminders", NotificationManager.IMPORTANCE_DEFAULT))
+            Notification.Builder(c, channel)
         } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(this)
+            @Suppress("DEPRECATION") Notification.Builder(c)
         }
-        val launch = packageManager.getLaunchIntentForPackage(packageName)
-        if (launch != null) builder.setContentIntent(PendingIntent.getActivity(this, 0, launch, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
-        val notification = builder.setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("ExpenseHub reminder")
-            .setContentText("You have a new notification. Open ExpenseHub to review it.")
-            .setVisibility(Notification.VISIBILITY_SECRET)
-            .setAutoCancel(true)
-            .build()
-        manager.notify(id, notification)
+        val launch = c.packageManager.getLaunchIntentForPackage(c.packageName)
+        if (launch != null) builder.setContentIntent(PendingIntent.getActivity(c, 0, launch, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+        manager.notify(id,builder.setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("ExpenseHub reminder")
+            .setContentText("Open ExpenseHub to review your reminders.").setVisibility(Notification.VISIBILITY_SECRET).setAutoCancel(true).build())
+        if (key != null && key.startsWith("plan:")) { fired.add(key);prefs(c).edit().putStringSet("fired",fired.toList().takeLast(1000).toSet()).apply() }
+    }
+}
+
+class SmartAlarmReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        try {
+            when (intent.action) {
+                Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> SmartAlarms.restore(context)
+                else -> intent.getStringExtra("key")?.let { SmartAlarms.onAlarm(context,it) }
+            }
+        } catch (_: Exception) { /* In-app checks still work. */ }
     }
 }
