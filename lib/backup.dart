@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'store.dart';
+import 'lifehub_bridge.dart';
 
 // Stable, explicit whitelist. Auth secrets live separately in device secure storage.
 const backupTables=['currencies','people_types','companies','people','vendors','expense_types','projects','wallets','profile_companies','preferences','project_people','reports','exchange_rates','budgets','wallet_funds','savings','expenses','wallet_transfers','automation_rules','smart_notifications','pocket_money','planned_transactions','planned_history','assistant_messages'];
@@ -120,9 +121,35 @@ class _BackupPageState extends State<BackupPage>{
    }finally{if(!committed&&await dir.exists())await dir.delete(recursive:true);}
   });
  }
+ Future<void> exportLifeHub() async {
+  final scope=await showDialog<String>(context:context,builder:(c)=>SimpleDialog(title:const Text('Choose LifeHub workspace'),children:[
+   for(final name in ['personal','work','all'])SimpleDialogOption(onPressed:()=>Navigator.pop(c,name),child:Text(name=='all'?'Both work and personal':name=='work'?'Work only':'Personal only'))]));
+  if(scope==null||!mounted)return;
+  final pass=await password(true);if(pass==null||!mounted)return;
+  await run(()async{
+   final source=await widget.repo.db.transaction((tx)async{
+    final selected=<String,List<Map<String,Object?>>>{};
+    final columns=<String,List<String>>{
+     'expenses':['owner_id','workspace','currency','amount_minor','date','category','project'],
+     'wallets':['id','name','currency','balance_minor','company_id'],
+     'budgets':['name','workspace','currency','amount_minor','start_date','end_date','project'],
+     'savings':['wallet_id','amount_minor'],
+     'pocket_money':['wallet_id','threshold_minor','enabled'],
+     'planned_transactions':['enabled','workspace','name','direction','currency','amount_minor','due_date','recurrence'],
+    };
+    for(final e in columns.entries){selected[e.key]=await tx.query(e.key,columns:e.value);}
+    return selected;
+   });
+   final snapshot=buildLifeHubSnapshot(source,scope,DateTime.now().toUtc().toIso8601String());
+   final bytes=await compute(encryptBackup,{'payload':jsonEncode(snapshot),'password':pass});
+   if(bytes.length>maxBackupBytes)throw const FormatException('Summary exceeds the file limit.');
+   final path=await FilePicker.platform.saveFile(dialogTitle:'Save LifeHub summary',fileName:'ExpenseHub-LifeHub-$scope.lhfinance',type:FileType.custom,allowedExtensions:['lhfinance'],bytes:bytes);
+   update(path==null?'Export cancelled.':'LifeHub financial summary exported. Import it from LifeHub.');
+  });
+ }
  @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Backup & restore')),body:ListView(padding:const EdgeInsets.all(20),children:[
  const Text('Full local data backup',style:TextStyle(fontSize:22,fontWeight:FontWeight.bold)),const SizedBox(height:8),
  const Text('Includes expenses, wallets and funding, companies, projects, people, vendors, reports, currencies, exchange rates, budgets, savings, profile data, automations, notification history, pocket money, planned transactions, conversation history, receipt attachments and wallet covers. Passwords, PINs, biometric settings and login tokens are not exported.'),
- const SizedBox(height:20),FilledButton.icon(onPressed:busy?null:exportData,icon:const Icon(Icons.file_upload_outlined),label:const Text('Export full backup')),OutlinedButton.icon(onPressed:busy?null:importData,icon:const Icon(Icons.file_download_outlined),label:const Text('Import full backup')),if(busy)const LinearProgressIndicator(),if(status.isNotEmpty)Padding(padding:const EdgeInsets.only(top:16),child:Text(status)),const SizedBox(height:16),const Text('Backups are password-encrypted. Restore replaces current records; keep a separate backup before importing. Maximum backup file size: 100 MB.')
+ const SizedBox(height:20),FilledButton.icon(onPressed:busy?null:exportData,icon:const Icon(Icons.file_upload_outlined),label:const Text('Export full backup')),OutlinedButton.icon(onPressed:busy?null:importData,icon:const Icon(Icons.file_download_outlined),label:const Text('Import full backup')),const Divider(),const Text('LifeHub integration (read-only summary)'),OutlinedButton.icon(onPressed:busy?null:exportLifeHub,icon:const Icon(Icons.sync_alt),label:const Text('Export LifeHub summary')),if(busy)const LinearProgressIndicator(),if(status.isNotEmpty)Padding(padding:const EdgeInsets.only(top:16),child:Text(status)),const SizedBox(height:16),const Text('Backups are password-encrypted. Restore replaces current records; keep a separate backup before importing. Maximum backup file size: 100 MB.')
  ]));
 }
