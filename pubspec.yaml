@@ -1,6 +1,6 @@
 name: expensehub
 description: Offline-first work and personal expense tracker.
-version: 0.11.0+14
+version: 0.12.0+15
 environment:
   sdk: '>=3.3.0 <4.0.0'
 dependencies:

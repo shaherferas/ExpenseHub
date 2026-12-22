@@ -51,6 +51,7 @@ object HubLink {
         return fp!=null && fp==prefs(c).getString("certificate",null)
     }
     fun shares(c:Context)=enabled(c)&&prefs(c).getBoolean("share",false)
+    fun sharesExpenses(c:Context)=shares(c)&&prefs(c).getBoolean("shareExpenses",false)
     private fun key():SecretKey {
         val ks=KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
         (ks.getKey(alias,null) as? SecretKey)?.let{return it}
@@ -60,10 +61,10 @@ object HubLink {
                 .setKeySize(256).build())
         }.generateKey()
     }
-    @Synchronized fun pair(c:Context,fp:String,share:Boolean){
+    @Synchronized fun pair(c:Context,fp:String,share:Boolean,shareExpenses:Boolean){
         require(fp.isNotEmpty()&&fp==fingerprint(c))
         file(c).delete()
-        check(prefs(c).edit().putString("certificate",fp).putBoolean("share",share).commit())
+        check(prefs(c).edit().putString("certificate",fp).putBoolean("share",share).putBoolean("shareExpenses",share&&shareExpenses).commit())
     }
     @Synchronized fun revoke(c:Context){
         check(prefs(c).edit().clear().commit())
@@ -71,9 +72,10 @@ object HubLink {
     }
     @Synchronized fun publish(c:Context,raw:String){
         if(!shares(c)){file(c).delete();return}
-        val bytes=raw.toByteArray(Charsets.UTF_8)
-        require(bytes.size in 1..cap)
         val payload=JSONObject(raw)
+        if(!sharesExpenses(c)) payload.remove("expenses")
+        val bytes=payload.toString().toByteArray(Charsets.UTF_8)
+        require(bytes.size in 1..cap)
         require(payload.optString("format")==format && payload.optInt("version")==1)
         val cipher=Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE,key())
@@ -119,8 +121,8 @@ object HubLink {
             executor.execute{
                 try{
                     val response:Any?=when(call.method){
-                        "status"->mapOf("fingerprint" to fingerprint(c),"enabled" to enabled(c),"share" to shares(c))
-                        "pair"->{pair(c,call.argument<String>("fingerprint")!!,call.argument<Boolean>("share")==true);true}
+                        "status"->mapOf("fingerprint" to fingerprint(c),"enabled" to enabled(c),"share" to shares(c),"shareExpenses" to sharesExpenses(c))
+                        "pair"->{pair(c,call.argument<String>("fingerprint")!!,call.argument<Boolean>("share")==true,call.argument<Boolean>("shareExpenses")==true);true}
                         "revoke"->{revoke(c);true}
                         "fetch"->pull(c)
                         "publish"->{publish(c,call.argument<String>("summary")!!);true}

@@ -64,22 +64,26 @@ class _PeopleLinkPageState extends State<PeopleLinkPage>{
   Future<void> pair()async{
     final fp=info['fingerprint'] as String?;if(fp==null)return;
     bool share=info['share']==true;
+    bool shareExpenses=info['shareExpenses']==true;
     final ok=await showDialog<bool>(context:context,builder:(c)=>StatefulBuilder(builder:(c,local)=>AlertDialog(
       title:const Text('Approve installed PeopleHub?'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
         const Text('Verify the installed signing certificate. This imports names, roles and stable IDs, not phone numbers, notes or files.'),
         const SizedBox(height:12),SelectableText(fp),
-        CheckboxListTile(value:share,onChanged:(v)=>local(()=>share=v==true),title:const Text('Also share back to PeopleHub'),subtitle:Text(widget.description)),
+        CheckboxListTile(value:share,onChanged:(v)=>local((){share=v==true;if(!share)shareExpenses=false;}),title:const Text('Also share back to PeopleHub'),subtitle:Text(widget.description)),
+        CheckboxListTile(value:shareExpenses,onChanged:share?(v)=>local(()=>shareExpenses=v==true):null,
+          title:const Text('Share individual expenses for document linking'),
+          subtitle:const Text('Shares expense IDs, descriptions, dates, amounts, currencies, workspace and linked project/contact IDs with PeopleHub. No notes, receipts or wallet data.')),
       ])),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Approve'))])));
     if(ok!=true||!mounted)return;
     await run(()async{
-      await peopleChannel.invokeMethod('pair',{'fingerprint':fp,'share':share});
+      await peopleChannel.invokeMethod('pair',{'fingerprint':fp,'share':share,'shareExpenses':shareExpenses});
       try{await refresh();}catch(_){if(mounted)setState(()=>message='Paired here. Authorize this app in PeopleHub, then sync again.');}
     });
   }
   @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('PeopleHub Connect')),body:ListView(padding:const EdgeInsets.all(20),children:[
     const Text('PeopleHub is the contact master.',style:TextStyle(fontSize:22,fontWeight:FontWeight.bold)),
     const SizedBox(height:8),const Text('Approve both apps. The catalog refreshes while this app is open and unlocked. Stable contact IDs preserve existing links. No network or cloud service is used.'),
-    const SizedBox(height:12),ListTile(leading:Icon(info['enabled']==true?Icons.link:Icons.link_off),title:Text(info['enabled']==true?'Paired':'Not paired'),subtitle:Text(info['share']==true?'Reverse summary shared':'Reverse summary not shared')),
+    const SizedBox(height:12),ListTile(leading:Icon(info['enabled']==true?Icons.link:Icons.link_off),title:Text(info['enabled']==true?'Paired':'Not paired'),subtitle:Text(info['shareExpenses']==true?'Totals and individual expenses shared':info['share']==true?'Reverse summary shared':'Reverse summary not shared')),
     FilledButton.icon(onPressed:busy||info['fingerprint']==null?null:pair,icon:const Icon(Icons.verified_user_outlined),label:Text(info['enabled']==true?'Update authorization':'Authorize PeopleHub')),
     OutlinedButton.icon(onPressed:busy||info['enabled']!=true?null:()=>run(refresh),icon:const Icon(Icons.sync),label:const Text('Sync now')),
     OutlinedButton.icon(onPressed:busy?null:()=>run(()async{if(!await openPeopleHub()&&mounted)setState(()=>message='Install PeopleHub first.');}),icon:const Icon(Icons.open_in_new),label:const Text('Open PeopleHub')),

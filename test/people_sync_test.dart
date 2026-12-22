@@ -22,6 +22,11 @@ void main(){
      final summary=await contactFinanceSummary(db);
      final items=summary['totals'] as List;
      expect(items.single['amount_minor'],400);expect(items.single['count'],1);
+     expect(summary.containsKey('expenses'),isFalse);
+     final detailed=await contactFinanceSummary(db,includeExpenses:true);
+     final item=(detailed['expenses'] as List).single as Map;
+     expect(item['id'],'expense');expect(item['person_id'],a);expect(item['vendor_id'],a);
+     expect(item.containsKey('notes'),isFalse);expect(item.containsKey('wallet_id'),isFalse);
      await applyPeopleCatalog(db,[SharedContact(a,'Renamed supplier',['Vendor'],true,'2026-12-23T00:00:00Z',c.legacy)]);
      expect((await db.query('people',where:'id=7')).single['peoplehub_archived'],1);
      expect((await db.query('expenses')).single['person_id'],7);
