@@ -10,6 +10,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Free runner space
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -50,9 +52,15 @@ jobs:
           s = s.replace('<application', '<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <application', 1)
           s = s.replace('<application', '<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>\n    <application', 1)
           s = s.replace('</application>', '<receiver android:name=".SmartAlarmReceiver" android:exported="false"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/></intent-filter></receiver>\n    </application>', 1)
+          s = s.replace('</application>', '<provider android:name=".LifeHubProvider" android:authorities="com.expensehub.expensehub.lifehub" android:exported="true" android:grantUriPermissions="false"/>\n    </application>', 1)
+          if '</queries>' in s:
+              s = s.replace('</queries>', '<package android:name="com.shaherferas.lifehub"/></queries>', 1)
+          else:
+              s = s.replace('</manifest>', '<queries><package android:name="com.shaherferas.lifehub"/></queries></manifest>', 1)
           manifest.write_text(s)
           for f in root.rglob('MainActivity.kt'):
               f.write_text(pathlib.Path('android_support/MainActivity.kt').read_text())
+              (f.parent/'LifeHubProvider.kt').write_text(pathlib.Path('android_support/LifeHubProvider.kt').read_text())
           for f in (root / 'res').glob('values*/styles.xml'):
               s=f.read_text()
               for old,new in [('Theme.Light.NoTitleBar','Theme.AppCompat.Light.NoActionBar'),('Theme.Black.NoTitleBar','Theme.AppCompat.NoActionBar')]:

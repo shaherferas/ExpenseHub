@@ -24,6 +24,16 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "expensehub/lifehub_connect").setMethodCallHandler { call, result ->
+            try {
+                when(call.method) {
+                    "status" -> result.success(LifeHubSharing.status(this))
+                    "enable" -> { LifeHubSharing.enable(this, call.argument<String>("scope") ?: "", call.argument<String>("fingerprint") ?: ""); result.success(true) }
+                    "disable" -> { LifeHubSharing.disable(this); result.success(true) }
+                    else -> result.notImplemented()
+                }
+            } catch (_: Exception) { result.error("connection", "LifeHub connection could not be updated.", null) }
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channel).setMethodCallHandler { call, result ->
             try {
                 when (call.method) {

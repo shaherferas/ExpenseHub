@@ -1,0 +1,133 @@
+package com.expensehub.expensehub
+
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.content.Context
+import android.content.pm.PackageManager
+import android.database.Cursor
+import android.database.sqlite.SQLiteDatabase
+import android.net.Uri
+import android.os.Binder
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.FileNotFoundException
+import java.security.MessageDigest
+import java.time.Instant
+import kotlin.concurrent.thread
+
+/** User-approved trust-on-first-use, then pin the installed companion certificate. */
+object LifeHubSharing {
+    const val companion = "com.shaherferas.lifehub"
+    const val authority = "com.expensehub.expensehub.lifehub"
+    private fun prefs(c: Context) = c.getSharedPreferences("lifehub_sharing", Context.MODE_PRIVATE)
+    @Suppress("DEPRECATION")
+    fun fingerprint(c: Context, pkg: String): String? = try {
+        val signatures = if (Build.VERSION.SDK_INT >= 28) {
+            c.packageManager.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES)
+                .signingInfo?.apkContentsSigners
+        } else c.packageManager.getPackageInfo(pkg, PackageManager.GET_SIGNATURES).signatures
+        signatures?.takeIf { it.isNotEmpty() }?.map { sig ->
+            MessageDigest.getInstance("SHA-256").digest(sig.toByteArray()).joinToString("") { "%02x".format(it.toInt() and 255) }
+        }?.sorted()?.joinToString(":")
+    } catch (_: Exception) { null }
+    fun status(c: Context): Map<String, Any?> {
+        val cert = fingerprint(c, companion)
+        val p = prefs(c)
+        return mapOf("fingerprint" to cert, "scope" to p.getString("scope", "personal"),
+            "enabled" to (cert != null && cert == p.getString("certificate", null)))
+    }
+    fun enable(c: Context, scope: String, expected: String) {
+        require(scope in listOf("personal", "work", "all"))
+        val cert = fingerprint(c, companion)
+        require(cert != null && cert == expected) { "Companion changed; approve it again." }
+        check(prefs(c).edit().putString("certificate", cert).putString("scope", scope).commit())
+    }
+    fun disable(c: Context) { check(prefs(c).edit().clear().commit()) }
+    fun authorizedScope(c: Context, calling: String?, uid: Int): String {
+        if (calling != companion || c.packageManager.getPackagesForUid(uid)?.contains(companion) != true) throw SecurityException("Companion not authorized")
+        val cert = fingerprint(c, companion)
+        if (cert == null || cert != prefs(c).getString("certificate", null)) throw SecurityException("Approve LifeHub in ExpenseHub first")
+        return prefs(c).getString("scope", "personal")?.takeIf { it in listOf("personal","work","all") } ?: throw SecurityException("Invalid scope")
+    }
+}
+
+/** Read-only, live projection. One SQLite SELECT takes a consistent read snapshot.
+ * No raw expenses, receipts, credentials, contact details or database writes. */
+class LifeHubProvider : ContentProvider() {
+    override fun onCreate() = true
+    override fun getType(uri: Uri) = "application/json"
+    override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor? = throw UnsupportedOperationException()
+    override fun insert(uri: Uri, values: ContentValues?): Uri? = throw UnsupportedOperationException()
+    override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = throw UnsupportedOperationException()
+    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = throw UnsupportedOperationException()
+
+    override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+        if (mode != "r" || uri.path != "/finance/v2") throw FileNotFoundException("Unsupported path")
+        val c = context ?: throw FileNotFoundException("Unavailable")
+        val scope = LifeHubSharing.authorizedScope(c, callingPackage, Binder.getCallingUid())
+        val data = snapshot(c, scope).toString().toByteArray(Charsets.UTF_8)
+        if (data.size > 4 * 1024 * 1024) throw FileNotFoundException("Summary exceeds the sync limit")
+        val pipe = ParcelFileDescriptor.createPipe()
+        thread(name="lifehub-projection", isDaemon=true) {
+            try { ParcelFileDescriptor.AutoCloseOutputStream(pipe[1]).use { it.write(data) } } catch (_: Exception) {}
+        }
+        return pipe[0]
+    }
+
+    private fun snapshot(c: Context, scope: String): JSONObject {
+        val result = JSONObject().put("format","ExpenseHub.finance").put("version",2)
+            .put("created",Instant.now().toString()).put("scope",scope)
+        val sections = listOf("spending","daily","wallets","budgets","savings","upcoming","projects")
+        val arrays = sections.associateWith { JSONArray() }
+        val sql = """
+          WITH cfg(scope) AS (SELECT ?),
+          ex AS (SELECT e.* FROM expenses e,cfg WHERE e.owner_id='local' AND (cfg.scope='all' OR e.workspace=cfg.scope)),
+          ws AS (SELECT w.* FROM wallets w,cfg WHERE cfg.scope='all' OR (cfg.scope='personal' AND w.company_id IS NULL) OR (cfg.scope='work' AND w.company_id IS NOT NULL)),
+          bu AS (SELECT b.* FROM budgets b,cfg WHERE cfg.scope='all' OR b.workspace=cfg.scope),
+          pl AS (SELECT p.* FROM planned_transactions p,cfg WHERE p.enabled=1 AND (cfg.scope='all' OR p.workspace=cfg.scope))
+          SELECT 'spending' AS kind, NULL AS ident, category AS label, currency, SUM(amount_minor) AS amount,
+                 substr(date,1,7) AS aux1, project AS aux2, NULL AS aux3, COUNT(*) AS num
+            FROM ex GROUP BY substr(date,1,7),currency,category,project
+          UNION ALL SELECT 'daily',NULL,NULL,currency,SUM(amount_minor),substr(date,1,10),NULL,NULL,NULL
+            FROM ex GROUP BY substr(date,1,10),currency
+          UNION ALL SELECT 'wallets',CAST(w.id AS TEXT),w.name,w.currency,w.balance_minor,NULL,NULL,NULL,p.threshold_minor
+            FROM ws w LEFT JOIN pocket_money p ON p.wallet_id=w.id AND p.enabled=1
+          UNION ALL SELECT 'budgets',CAST(b.id AS TEXT),b.name,b.currency,b.amount_minor,b.project,b.start_date,b.end_date,
+            COALESCE((SELECT SUM(e.amount_minor) FROM ex e WHERE e.workspace=b.workspace AND e.currency=b.currency
+              AND (b.project='' OR e.project=b.project) AND substr(e.date,1,10) BETWEEN substr(b.start_date,1,10) AND substr(b.end_date,1,10)),0)
+            FROM bu b
+          UNION ALL SELECT 'savings',NULL,NULL,w.currency,SUM(s.amount_minor),NULL,NULL,NULL,NULL
+            FROM savings s JOIN ws w ON w.id=s.wallet_id GROUP BY w.currency
+          UNION ALL SELECT 'upcoming',CAST(id AS TEXT),name,currency,amount_minor,direction,due_date,recurrence,NULL FROM pl
+          UNION ALL SELECT 'projects',NULL,x.project,NULL,NULL,NULL,NULL,NULL,NULL
+            FROM (SELECT project FROM ex WHERE project<>'' UNION SELECT project FROM bu WHERE project<>'') x
+          LIMIT 50001
+        """.trimIndent()
+        val path = c.getDatabasePath("expensehub.db")
+        if (!path.isFile) throw FileNotFoundException("ExpenseHub workspace unavailable")
+        SQLiteDatabase.openDatabase(path.path,null,SQLiteDatabase.OPEN_READONLY).use { db ->
+            db.rawQuery(sql,arrayOf(scope)).use { cursor ->
+                var count = 0
+                while (cursor.moveToNext()) {
+                    if (++count > 50000) throw FileNotFoundException("Summary exceeds record limit")
+                    val kind = cursor.getString(0)
+                    if (kind == "projects") { arrays.getValue(kind).put(cursor.getString(2)); continue }
+                    val row = JSONObject().put("currency",cursor.getString(3)).put("amount_minor",cursor.getLong(4))
+                    if (!cursor.isNull(1)) row.put("id",cursor.getString(1))
+                    when(kind) {
+                        "spending" -> row.put("category",cursor.getString(2)).put("month",cursor.getString(5)).put("project",cursor.getString(6)).put("count",cursor.getLong(8))
+                        "daily" -> row.put("date",cursor.getString(5))
+                        "wallets" -> row.put("name",cursor.getString(2)).put("threshold_minor",if(cursor.isNull(8)) JSONObject.NULL else cursor.getLong(8))
+                        "budgets" -> row.put("name",cursor.getString(2)).put("project",cursor.getString(5)).put("start_date",cursor.getString(6).take(10)).put("end_date",cursor.getString(7).take(10)).put("spent_minor",cursor.getLong(8))
+                        "upcoming" -> row.put("name",cursor.getString(2)).put("direction",cursor.getString(5)).put("due_date",cursor.getString(6).take(10)).put("recurrence",cursor.getString(7))
+                    }
+                    arrays.getValue(kind).put(row)
+                }
+            }
+        }
+        for ((key,value) in arrays) result.put(key,value)
+        return result
+    }
+}
