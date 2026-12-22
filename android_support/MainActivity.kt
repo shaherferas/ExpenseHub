@@ -16,6 +16,7 @@ import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 
 class MainActivity : FlutterFragmentActivity() {
     private val channel = "expensehub/smart_notifications"
@@ -33,6 +34,32 @@ class MainActivity : FlutterFragmentActivity() {
                     else -> result.notImplemented()
                 }
             } catch (_: Exception) { result.error("connection", "LifeHub connection could not be updated.", null) }
+        }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "expensehub/project_catalog").setMethodCallHandler { call,result ->
+            when(call.method) {
+                "openLifeHub" -> {
+                    try {
+                        val launch=packageManager.getLaunchIntentForPackage(LifeHubSharing.companion)
+                        if(launch==null) result.success(false) else { startActivity(launch); result.success(true) }
+                    } catch(_:Exception){ result.success(false) }
+                }
+                "read" -> Thread {
+                    try {
+                        val status=LifeHubSharing.status(this)
+                        if(status["enabled"]!=true) { runOnUiThread { result.success(null) }; return@Thread }
+                        val uri=Uri.parse("content://com.shaherferas.lifehub.projects/catalog/v1")
+                        require(packageManager.resolveContentProvider(uri.authority!!,0)?.packageName==LifeHubSharing.companion)
+                        val raw=contentResolver.openInputStream(uri)?.use { input ->
+                            val out=ByteArrayOutputStream(); val buf=ByteArray(8192)
+                            while(true) { val n=input.read(buf); if(n<0)break; require(out.size()+n<=4*1024*1024); out.write(buf,0,n) }
+                            String(out.toByteArray(),Charsets.UTF_8)
+                        } ?: error("No project catalog")
+                        require(LifeHubSharing.status(this)==status)
+                        runOnUiThread { result.success(mapOf("catalog" to raw,"scope" to status["scope"])) }
+                    } catch(_:Exception){ runOnUiThread { result.error("projects","Project sync unavailable. Reauthorize in LifeHub and open it to publish projects.",null) } }
+                }.start()
+                else -> result.notImplemented()
+            }
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channel).setMethodCallHandler { call, result ->
             try {

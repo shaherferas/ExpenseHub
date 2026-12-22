@@ -36,7 +36,7 @@ class _LifeHubSharingPageState extends State<LifeHubSharingPage> {
       title: const Text('Authorize LifeHub?'),
       content: SingleChildScrollView(child: Text(
         'Share $_scope financial summaries with the installed LifeHub app automatically. '
-        'This includes wallet balances, spending totals, budgets, savings and upcoming payments, '
+        'Import the LifeHub master project catalog and share wallet balances, project spending totals, budgets, savings and upcoming payments, '
         'but not receipts, notes or credentials. Verify you installed LifeHub from your trusted source.\n\n'
         'Installed signing fingerprint:\n$cert')),
       actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
@@ -70,7 +70,7 @@ class _LifeHubSharingPageState extends State<LifeHubSharingPage> {
         Text(enabled ? 'Automatic sharing enabled' : 'Not connected',
           style: Theme.of(context).textTheme.headlineSmall, textAlign: TextAlign.center),
         const SizedBox(height: 8),
-        const Text('Only approved LifeHub installations can read this limited financial summary. ExpenseHub remains the sole owner of financial records. No cloud or manual files are required.'),
+        const Text('Only approved LifeHub installations can read this limited financial summary. LifeHub owns project identities; ExpenseHub remains the sole owner of financial records. Reauthorize in LifeHub to share its projects. No cloud or manual files are required.'),
         const SizedBox(height: 20),
         if (!installed) const ListTile(leading: Icon(Icons.info_outline),
           title: Text('Install the updated LifeHub app first')),

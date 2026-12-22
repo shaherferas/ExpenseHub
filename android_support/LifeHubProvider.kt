@@ -79,17 +79,18 @@ class LifeHubProvider : ContentProvider() {
     private fun snapshot(c: Context, scope: String): JSONObject {
         val result = JSONObject().put("format","ExpenseHub.finance").put("version",2)
             .put("created",Instant.now().toString()).put("scope",scope)
-        val sections = listOf("spending","daily","wallets","budgets","savings","upcoming","projects")
+        val sections = listOf("spending","daily","wallets","budgets","savings","upcoming","projects","project_links","project_savings")
         val arrays = sections.associateWith { JSONArray() }
         val sql = """
           WITH cfg(scope) AS (SELECT ?),
           ex AS (SELECT e.* FROM expenses e,cfg WHERE e.owner_id='local' AND (cfg.scope='all' OR e.workspace=cfg.scope)),
           ws AS (SELECT w.* FROM wallets w,cfg WHERE cfg.scope='all' OR (cfg.scope='personal' AND w.company_id IS NULL) OR (cfg.scope='work' AND w.company_id IS NOT NULL)),
           bu AS (SELECT b.* FROM budgets b,cfg WHERE cfg.scope='all' OR b.workspace=cfg.scope),
+          pr AS (SELECT p.* FROM projects p,cfg WHERE cfg.scope='all' OR COALESCE(p.lifehub_scope,CASE WHEN p.company_id IS NULL THEN 'personal' ELSE 'work' END)=cfg.scope),
           pl AS (SELECT p.* FROM planned_transactions p,cfg WHERE p.enabled=1 AND (cfg.scope='all' OR p.workspace=cfg.scope))
           SELECT 'spending' AS kind, NULL AS ident, category AS label, currency, SUM(amount_minor) AS amount,
-                 substr(date,1,7) AS aux1, project AS aux2, NULL AS aux3, COUNT(*) AS num
-            FROM ex GROUP BY substr(date,1,7),currency,category,project
+                 substr(date,1,7) AS aux1, project AS aux2, workspace AS aux3, COUNT(*) AS num
+            FROM ex GROUP BY substr(date,1,7),currency,category,project,workspace
           UNION ALL SELECT 'daily',NULL,NULL,currency,SUM(amount_minor),substr(date,1,10),NULL,NULL,NULL
             FROM ex GROUP BY substr(date,1,10),currency
           UNION ALL SELECT 'wallets',CAST(w.id AS TEXT),w.name,w.currency,w.balance_minor,NULL,NULL,NULL,p.threshold_minor
@@ -102,7 +103,14 @@ class LifeHubProvider : ContentProvider() {
             FROM savings s JOIN ws w ON w.id=s.wallet_id GROUP BY w.currency
           UNION ALL SELECT 'upcoming',CAST(id AS TEXT),name,currency,amount_minor,direction,due_date,recurrence,NULL FROM pl
           UNION ALL SELECT 'projects',NULL,x.project,NULL,NULL,NULL,NULL,NULL,NULL
-            FROM (SELECT project FROM ex WHERE project<>'' UNION SELECT project FROM bu WHERE project<>'') x
+            FROM (SELECT project FROM ex WHERE project<>'' UNION SELECT project FROM bu WHERE project<>'' UNION SELECT name FROM pr) x
+          UNION ALL SELECT 'project_links',lifehub_id,name,NULL,NULL,
+            COALESCE(lifehub_scope,CASE WHEN company_id IS NULL THEN 'personal' ELSE 'work' END),lifehub_title,NULL,lifehub_status
+            FROM pr WHERE lifehub_id IS NOT NULL
+          UNION ALL SELECT 'project_savings',p.lifehub_id,p.name,w.currency,SUM(s.amount_minor),NULL,NULL,NULL,NULL
+            FROM savings s JOIN ws w ON w.id=s.wallet_id JOIN pr p ON p.name=s.project
+            WHERE p.lifehub_id IS NOT NULL AND COALESCE(p.lifehub_scope,CASE WHEN p.company_id IS NULL THEN 'personal' ELSE 'work' END)=CASE WHEN w.company_id IS NULL THEN 'personal' ELSE 'work' END
+            GROUP BY p.lifehub_id,p.name,w.currency
           LIMIT 50001
         """.trimIndent()
         val path = c.getDatabasePath("expensehub.db")
@@ -114,10 +122,16 @@ class LifeHubProvider : ContentProvider() {
                     if (++count > 50000) throw FileNotFoundException("Summary exceeds record limit")
                     val kind = cursor.getString(0)
                     if (kind == "projects") { arrays.getValue(kind).put(cursor.getString(2)); continue }
+                    if (kind == "project_links") {
+                        arrays.getValue(kind).put(JSONObject().put("id",cursor.getString(1)).put("name",cursor.getString(2))
+                            .put("scope",cursor.getString(5)).put("title",cursor.getString(6)).put("status",cursor.getInt(8)))
+                        continue
+                    }
                     val row = JSONObject().put("currency",cursor.getString(3)).put("amount_minor",cursor.getLong(4))
                     if (!cursor.isNull(1)) row.put("id",cursor.getString(1))
                     when(kind) {
-                        "spending" -> row.put("category",cursor.getString(2)).put("month",cursor.getString(5)).put("project",cursor.getString(6)).put("count",cursor.getLong(8))
+                        "spending" -> row.put("category",cursor.getString(2)).put("month",cursor.getString(5)).put("project",cursor.getString(6)).put("workspace",cursor.getString(7)).put("count",cursor.getLong(8))
+                        "project_savings" -> row.put("project",cursor.getString(2))
                         "daily" -> row.put("date",cursor.getString(5))
                         "wallets" -> row.put("name",cursor.getString(2)).put("threshold_minor",if(cursor.isNull(8)) JSONObject.NULL else cursor.getLong(8))
                         "budgets" -> row.put("name",cursor.getString(2)).put("project",cursor.getString(5)).put("start_date",cursor.getString(6).take(10)).put("end_date",cursor.getString(7).take(10)).put("spent_minor",cursor.getLong(8))

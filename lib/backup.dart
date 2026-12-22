@@ -69,7 +69,7 @@ class _BackupPageState extends State<BackupPage>{
    for(final e in tables['expenses']!){final ids=<String>[];for(final path in (jsonDecode(e['attachments'] as String) as List)){ids.add(await add(path as String));}e['attachments']=jsonEncode(ids);}
    for(final w in tables['wallets']!){final cover=w['cover'] as String?;if(cover!=null)w['cover']=await add(cover);}
    update('Encrypting backup…');
-   final payload=jsonEncode({'format':'ExpenseHub.data','schema':8,'created':DateTime.now().toUtc().toIso8601String(),'tables':tables,'files':files});
+   final payload=jsonEncode({'format':'ExpenseHub.data','schema':9,'created':DateTime.now().toUtc().toIso8601String(),'tables':tables,'files':files});
    final bytes=await compute(encryptBackup,{'payload':payload,'password':pass});
    if(bytes.length>maxBackupBytes)throw const FormatException('Backup exceeds the 100 MB file limit.');
    update('Choose where to save your backup.');
@@ -88,11 +88,15 @@ class _BackupPageState extends State<BackupPage>{
    final input=File(path);if(await input.length()>maxBackupBytes)throw const FormatException('Backup exceeds the 100 MB file limit.');
    final text=await compute(decryptBackup,{'bytes':await input.readAsBytes(),'password':pass});
    final data=jsonDecode(text) as Map;
-   if(data['format']!='ExpenseHub.data'||![5,6,7,8].contains(data['schema']))throw const FormatException('This backup requires a compatible ExpenseHub version.');
+   if(data['format']!='ExpenseHub.data'||![5,6,7,8,9].contains(data['schema']))throw const FormatException('This backup requires a compatible ExpenseHub version.');
    final source=data['tables'] as Map,files=data['files'] as Map;
    if(data['schema']==5&&!source.containsKey('wallet_transfers'))source['wallet_transfers']=[];
    if(data['schema']==5||data['schema']==6){source['automation_rules']=[];source['smart_notifications']=[];}
-   if(data['schema']!=8){for(final t in ['pocket_money','planned_transactions','planned_history','assistant_messages']){source[t]=[];}}
+   if((data['schema'] as int)<8){for(final t in ['pocket_money','planned_transactions','planned_history','assistant_messages']){source[t]=[];}}
+   if((data['schema'] as int)<9){
+     for(final row in source['projects'] as List){(row as Map).addAll({'lifehub_id':null,'lifehub_title':null,'lifehub_scope':null,'lifehub_due':null,'lifehub_status':0});}
+     for(final row in source['savings'] as List){(row as Map)['project']='';}
+   }
    if(source.length!=backupTables.length||!backupTables.every(source.containsKey))throw const FormatException('Backup is missing required tables.');
    final db=widget.repo.db;final tables=<String,List<Map<String,Object?>>>{};
    for(final t in backupTables){
