@@ -41,8 +41,22 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   @override void initState(){super.initState();expenseRows=widget.repo.list(workspace);if(widget.repo is SqliteRepository){intelligence=IntelligenceEngine(widget.repo as SqliteRepository);WidgetsBinding.instance.addObserver(this);auth.addListener(checkIntelligence);auth.addListener(syncProjects);projectTimer=Timer.periodic(const Duration(seconds:30),(_)=>syncProjects());smartTimer=Timer.periodic(const Duration(minutes:3),(_)=>checkIntelligence());WidgetsBinding.instance.addPostFrameCallback((_){checkIntelligence();syncProjects();});}}
   @override void dispose(){smartTimer?.cancel();projectTimer?.cancel();auth.removeListener(syncProjects);auth.removeListener(checkIntelligence);WidgetsBinding.instance.removeObserver(this);super.dispose();}
   @override void didChangeAppLifecycleState(AppLifecycleState state){foreground=state==AppLifecycleState.resumed;if(foreground){checkIntelligence();syncProjects();}}
-  void syncProjects(){if(!foreground||!auth.signedIn||auth.locked||widget.repo is! SqliteRepository)return;
-    unawaited(ProjectCatalog.sync(widget.repo as SqliteRepository).then<void>((_) {},onError:(Object _,StackTrace __){}));}
+  bool projectNavigationBusy=false;
+  void syncProjects(){if(!foreground||!auth.signedIn||auth.locked||widget.repo is! SqliteRepository||projectNavigationBusy)return;
+    unawaited(()async{
+      projectNavigationBusy=true;
+      try{
+        final repo=widget.repo as SqliteRepository;
+        try{await ProjectCatalog.sync(repo);}catch(_){}
+        if(!mounted||!foreground||!auth.signedIn||auth.locked||ModalRoute.of(context)?.isCurrent!=true)return;
+        final id=await ProjectCatalog.takeProject();
+        if(id==null||!mounted||auth.locked||!auth.signedIn)return;
+        final rows=await repo.db.query('projects',where:'lifehub_id=?',whereArgs:[id],limit:1);
+        if(!mounted||auth.locked||!auth.signedIn)return;
+        if(rows.isNotEmpty)await Navigator.push(context,MaterialPageRoute(builder:(_)=>Management(repo,initialSection:'projects',initialProjectId:id)));
+        else ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Project not synced yet. Check LifeHub sharing permission.')));
+      }catch(_){}finally{projectNavigationBusy=false;}
+    }());}
   void checkIntelligence(){final engine=intelligence;if(engine==null||!foreground||!auth.signedIn||auth.locked)return;unawaited(()async{try{await engine.check();final count=await engine.unread();if(mounted&&count!=unreadAlerts)setState(()=>unreadAlerts=count);}catch(e){debugPrint('Intelligence check failed: $e');}}());}
   Future<void> openIntelligence({bool inbox=false})async{final engine=intelligence;if(engine==null)return;FocusManager.instance.primaryFocus?.unfocus();await Navigator.push(context,MaterialPageRoute(builder:(_)=>inbox?SmartInbox(engine):IntelligenceCenter(engine,workspace)));if(mounted)refresh();}
   Future<void> openPlanner({bool pocket=false})async{final e=intelligence;if(e==null)return;await Navigator.push(context,MaterialPageRoute(builder:(_)=>pocket?PocketMoneyPage(e):PlannerPage(e,workspace)));if(mounted)refresh();}

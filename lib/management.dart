@@ -15,15 +15,19 @@ const sections=<String,String>{'profile':'My profile','companies':'Companies','w
 String cash(Object? n)=>((n as num? ?? 0)/100).toStringAsFixed(2);
 class Management extends StatefulWidget {
  final SqliteRepository repo;
- final String initialSection;
- const Management(this.repo,{super.key,this.initialSection='settings'});
+ final String initialSection;final String? initialProjectId;
+ const Management(this.repo,{super.key,this.initialSection='settings',this.initialProjectId});
  @override State<Management> createState()=>_ManagementState();
 }
 class _ManagementState extends State<Management> {
  late String section;
  bool get advancedSection=>['currencies','exchange_rates','people_types','vendors','budgets','savings'].contains(section);
  Database get db=>widget.repo.db;
- @override void initState(){super.initState();section=widget.initialSection;}
+ @override void initState(){super.initState();section=widget.initialSection;
+ if(widget.initialProjectId!=null)WidgetsBinding.instance.addPostFrameCallback((_)async{
+   final rows=await db.query('projects',where:'lifehub_id=?',whereArgs:[widget.initialProjectId],limit:1);
+   if(mounted&&rows.isNotEmpty&&auth.signedIn&&!auth.locked)await projectDetails(rows.single);
+ });}
  void refresh(){if(mounted)setState((){});}
  void msg(Object e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));}
  Future<void> go(String s) async {await Navigator.push(context,MaterialPageRoute(builder:(_)=>s=='transfers'?TransferPage(widget.repo):s=='backup'?BackupPage(widget.repo):s=='security'?const SecurityPage():s=='analytics'?AnalyticsPage(widget.repo):['currencies','exchange_rates','people_types','vendors','budgets','savings'].contains(s)?FinancePage(widget.repo,s):Management(widget.repo,initialSection:s)));refresh();}
@@ -63,7 +67,35 @@ class _ManagementState extends State<Management> {
  Future<void> syncProjectCatalog() async {
   try{final n=await ProjectCatalog.sync(widget.repo);msg(n==null?'Authorize LifeHub in Backup & restore → LifeHub Connect.':'Synced $n LifeHub projects.');refresh();}catch(_){msg('Open LifeHub, reauthorize Connected apps, and sync there first.');}
  }
- Future<void> openLifeHub() async {try{if(!await ProjectCatalog.openLifeHub())msg('Install LifeHub first.');}catch(_){msg('LifeHub is not available.');}}
+ Future<void> openLifeHub([String? id,bool create=false]) async {try{if(!await ProjectCatalog.openLifeHub(id,create))msg('Install LifeHub first.');}catch(_){msg('LifeHub is not available.');}}
+ Future<void> assignWorkProject(Map<String,Object?> row) async {
+  final companies=await db.query('companies',orderBy:'name');
+  final people=await db.query('people',orderBy:'name');
+  final links=await db.query('project_people',where:'project=?',whereArgs:[row['name']]);
+  if(!mounted)return;
+  int? company=row['company_id'] as int?;
+  final selected=links.map((r)=>r['person_id'] as int).toSet();
+  final ok=await showDialog<bool>(context:context,builder:(c)=>StatefulBuilder(builder:(c,local)=>AlertDialog(
+    title:const Text('Work project assignments'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+      DropdownButtonFormField<int>(initialValue:company??0,decoration:const InputDecoration(labelText:'Company (optional)'),items:[const DropdownMenuItem(value:0,child:Text('Unassigned')),for(final co in companies)DropdownMenuItem(value:co['id'] as int,child:Text(co['name'] as String))],onChanged:(v)=>local(()=>company=v==0?null:v)),
+      for(final person in people)CheckboxListTile(value:selected.contains(person['id']),title:Text(person['name'] as String),onChanged:(v)=>local((){if(v==true)selected.add(person['id'] as int);else selected.remove(person['id']);})),
+    ])),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Save'))])));
+  if(ok!=true)return;
+  try {
+    await db.transaction((tx)async{
+      if(company!=row['company_id']&&company!=null){
+        final wrong=await tx.rawQuery("SELECT 1 FROM expenses e LEFT JOIN wallets w ON e.wallet_id=w.id WHERE e.project=? AND (w.company_id IS NULL OR w.company_id<>?) LIMIT 1",[row['name'],company]);
+        if(wrong.isNotEmpty)throw StateError('Existing expense wallets do not belong to this company');
+        final reserves=await tx.rawQuery('SELECT 1 FROM savings s JOIN wallets w ON w.id=s.wallet_id WHERE s.project=? AND (w.company_id IS NULL OR w.company_id<>?) LIMIT 1',[row['name'],company]);
+        if(reserves.isNotEmpty)throw StateError('Existing saving wallets do not belong to this company');
+      }
+      await tx.update('projects',{'company_id':company},where:'name=?',whereArgs:[row['name']]);
+      await tx.delete('project_people',where:'project=?',whereArgs:[row['name']]);
+      for(final person in selected)await tx.insert('project_people',{'project':row['name'],'person_id':person});
+    });
+    msg('Work assignments saved');
+  }catch(e){msg(e);}
+ }
  Future<void> projectDetails(Map<String,Object?> row) async {
   final name=row['name'] as String,scope=projectWorkspace(row);
   final totals=await db.rawQuery("SELECT currency,SUM(amount_minor) AS amount_minor FROM expenses WHERE project=? AND workspace=? AND owner_id='local' GROUP BY currency",[name,scope]);
@@ -71,6 +103,7 @@ class _ManagementState extends State<Management> {
   if(!mounted)return;
   await Navigator.push(context,MaterialPageRoute(builder:(_)=>Scaffold(appBar:AppBar(title:Text(projectLabel(row))),body:ListView(padding:const EdgeInsets.all(16),children:[
     Text('$scope · ${row['lifehub_id']==null?'Local legacy project':'Managed by LifeHub'}'),
+    if(scope=='work'&&row['lifehub_id']!=null)OutlinedButton.icon(onPressed:()=>assignWorkProject(row),icon:const Icon(Icons.business),label:const Text('Assign company and people')),
     if(row['lifehub_due']!=null)Text("Due ${row['lifehub_due']}"),
     const Text('Project expenses',style:TextStyle(fontWeight:FontWeight.bold)),
     if(totals.isEmpty)const Text('No spending yet'),
@@ -80,12 +113,12 @@ class _ManagementState extends State<Management> {
     for(final r in saved)ListTile(title:Text(r['currency'] as String),trailing:Text(cash(r['amount_minor']))),
     FilledButton.icon(onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>FinancePage(widget.repo,'budgets',projectFilter:name,projectScope:scope))),icon:const Icon(Icons.track_changes),label:const Text('Project budgets')),
     FilledButton.icon(onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>FinancePage(widget.repo,'savings',projectFilter:name,projectScope:scope))),icon:const Icon(Icons.savings),label:const Text('Project savings')),
-    OutlinedButton.icon(onPressed:openLifeHub,icon:const Icon(Icons.open_in_new),label:const Text('Open LifeHub')),
+    OutlinedButton.icon(onPressed:()=>openLifeHub(row['lifehub_id'] as String?),icon:const Icon(Icons.open_in_new),label:const Text('Open LifeHub')),
   ]))));
   refresh();
  }
  Future<void> project([Map<String,Object?>? row]) async {
-  if(row==null){await openLifeHub();return;}
+  if(row==null){await openLifeHub(null,true);return;}
   if(row['lifehub_id']!=null){await projectDetails(row);return;}
   final companies=await db.query('companies');final people=await db.query('people');
   final links=row==null?<Map<String,Object?>>[]:await db.query('project_people',where:'project=?',whereArgs:[row['name']]);

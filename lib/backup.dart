@@ -138,7 +138,8 @@ class _BackupPageState extends State<BackupPage>{
      'expenses':['owner_id','workspace','currency','amount_minor','date','category','project'],
      'wallets':['id','name','currency','balance_minor','company_id'],
      'budgets':['name','workspace','currency','amount_minor','start_date','end_date','project'],
-     'savings':['wallet_id','amount_minor'],
+     'savings':['wallet_id','amount_minor','project'],
+     'projects':['name','company_id','lifehub_id','lifehub_title','lifehub_scope','lifehub_status'],
      'pocket_money':['wallet_id','threshold_minor','enabled'],
      'planned_transactions':['enabled','workspace','name','direction','currency','amount_minor','due_date','recurrence'],
     };

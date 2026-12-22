@@ -89,25 +89,25 @@ class LifeHubProvider : ContentProvider() {
           pr AS (SELECT p.* FROM projects p,cfg WHERE cfg.scope='all' OR COALESCE(p.lifehub_scope,CASE WHEN p.company_id IS NULL THEN 'personal' ELSE 'work' END)=cfg.scope),
           pl AS (SELECT p.* FROM planned_transactions p,cfg WHERE p.enabled=1 AND (cfg.scope='all' OR p.workspace=cfg.scope))
           SELECT 'spending' AS kind, NULL AS ident, category AS label, currency, SUM(amount_minor) AS amount,
-                 substr(date,1,7) AS aux1, project AS aux2, workspace AS aux3, COUNT(*) AS num
+                 substr(date,1,7) AS aux1, project AS aux2, workspace AS aux3, COUNT(*) AS num, NULL AS extra
             FROM ex GROUP BY substr(date,1,7),currency,category,project,workspace
-          UNION ALL SELECT 'daily',NULL,NULL,currency,SUM(amount_minor),substr(date,1,10),NULL,NULL,NULL
+          UNION ALL SELECT 'daily',NULL,NULL,currency,SUM(amount_minor),substr(date,1,10),NULL,NULL,NULL,NULL
             FROM ex GROUP BY substr(date,1,10),currency
-          UNION ALL SELECT 'wallets',CAST(w.id AS TEXT),w.name,w.currency,w.balance_minor,NULL,NULL,NULL,p.threshold_minor
+          UNION ALL SELECT 'wallets',CAST(w.id AS TEXT),w.name,w.currency,w.balance_minor,NULL,NULL,NULL,p.threshold_minor,NULL
             FROM ws w LEFT JOIN pocket_money p ON p.wallet_id=w.id AND p.enabled=1
           UNION ALL SELECT 'budgets',CAST(b.id AS TEXT),b.name,b.currency,b.amount_minor,b.project,b.start_date,b.end_date,
             COALESCE((SELECT SUM(e.amount_minor) FROM ex e WHERE e.workspace=b.workspace AND e.currency=b.currency
-              AND (b.project='' OR e.project=b.project) AND substr(e.date,1,10) BETWEEN substr(b.start_date,1,10) AND substr(b.end_date,1,10)),0)
+              AND (b.project='' OR e.project=b.project) AND substr(e.date,1,10) BETWEEN substr(b.start_date,1,10) AND substr(b.end_date,1,10)),0),b.workspace
             FROM bu b
-          UNION ALL SELECT 'savings',NULL,NULL,w.currency,SUM(s.amount_minor),NULL,NULL,NULL,NULL
+          UNION ALL SELECT 'savings',NULL,NULL,w.currency,SUM(s.amount_minor),NULL,NULL,NULL,NULL,NULL
             FROM savings s JOIN ws w ON w.id=s.wallet_id GROUP BY w.currency
-          UNION ALL SELECT 'upcoming',CAST(id AS TEXT),name,currency,amount_minor,direction,due_date,recurrence,NULL FROM pl
-          UNION ALL SELECT 'projects',NULL,x.project,NULL,NULL,NULL,NULL,NULL,NULL
+          UNION ALL SELECT 'upcoming',CAST(id AS TEXT),name,currency,amount_minor,direction,due_date,recurrence,NULL,NULL FROM pl
+          UNION ALL SELECT 'projects',NULL,x.project,NULL,NULL,NULL,NULL,NULL,NULL,NULL
             FROM (SELECT project FROM ex WHERE project<>'' UNION SELECT project FROM bu WHERE project<>'' UNION SELECT name FROM pr) x
           UNION ALL SELECT 'project_links',lifehub_id,name,NULL,NULL,
-            COALESCE(lifehub_scope,CASE WHEN company_id IS NULL THEN 'personal' ELSE 'work' END),lifehub_title,NULL,lifehub_status
+            COALESCE(lifehub_scope,CASE WHEN company_id IS NULL THEN 'personal' ELSE 'work' END),lifehub_title,NULL,lifehub_status,NULL
             FROM pr WHERE lifehub_id IS NOT NULL
-          UNION ALL SELECT 'project_savings',p.lifehub_id,p.name,w.currency,SUM(s.amount_minor),NULL,NULL,NULL,NULL
+          UNION ALL SELECT 'project_savings',p.lifehub_id,p.name,w.currency,SUM(s.amount_minor),NULL,NULL,NULL,NULL,NULL
             FROM savings s JOIN ws w ON w.id=s.wallet_id JOIN pr p ON p.name=s.project
             WHERE p.lifehub_id IS NOT NULL AND COALESCE(p.lifehub_scope,CASE WHEN p.company_id IS NULL THEN 'personal' ELSE 'work' END)=CASE WHEN w.company_id IS NULL THEN 'personal' ELSE 'work' END
             GROUP BY p.lifehub_id,p.name,w.currency
@@ -134,7 +134,7 @@ class LifeHubProvider : ContentProvider() {
                         "project_savings" -> row.put("project",cursor.getString(2))
                         "daily" -> row.put("date",cursor.getString(5))
                         "wallets" -> row.put("name",cursor.getString(2)).put("threshold_minor",if(cursor.isNull(8)) JSONObject.NULL else cursor.getLong(8))
-                        "budgets" -> row.put("name",cursor.getString(2)).put("project",cursor.getString(5)).put("start_date",cursor.getString(6).take(10)).put("end_date",cursor.getString(7).take(10)).put("spent_minor",cursor.getLong(8))
+                        "budgets" -> row.put("name",cursor.getString(2)).put("project",cursor.getString(5)).put("start_date",cursor.getString(6).take(10)).put("end_date",cursor.getString(7).take(10)).put("spent_minor",cursor.getLong(8)).put("workspace",cursor.getString(9))
                         "upcoming" -> row.put("name",cursor.getString(2)).put("direction",cursor.getString(5)).put("due_date",cursor.getString(6).take(10)).put("recurrence",cursor.getString(7))
                     }
                     arrays.getValue(kind).put(row)

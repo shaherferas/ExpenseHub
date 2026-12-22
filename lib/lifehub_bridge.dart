@@ -33,8 +33,8 @@ Map<String,Object?> buildLifeHubSnapshot(Map<String,List<Map<String,Object?>>> t
     for(final e in expenses){
       final month=dateOnly(e['date']).substring(0,7),currency=_currency(e['currency']),project=(e['project'] as String?)??'',category=(e['category'] as String?)??'Other';
       if(project.isNotEmpty)projects.add(project);
-      final key=jsonEncode([month,currency,project,category]);
-      final row=groups.putIfAbsent(key,()=>{'month':month,'currency':currency,'project':project,'category':category,'amount_minor':0,'count':0});
+      final key=jsonEncode([month,currency,project,category,e['workspace']]);
+      final row=groups.putIfAbsent(key,()=>{'month':month,'currency':currency,'project':project,'category':category,'workspace':e['workspace'],'amount_minor':0,'count':0});
       row['amount_minor']=(row['amount_minor'] as int)+_minor(e['amount_minor']);
       row['count']=(row['count'] as int)+1;
     }
@@ -45,12 +45,23 @@ Map<String,Object?> buildLifeHubSnapshot(Map<String,List<Map<String,Object?>>> t
       final spent=expenses.where((e)=>e['workspace']==b['workspace']&&e['currency']==currency&&(project.isEmpty||e['project']==project)&&dateOnly(e['date']).compareTo(start)>=0&&dateOnly(e['date']).compareTo(end)<=0)
         .fold<int>(0,(sum,e)=>sum+_minor(e['amount_minor']));
       budgets.add({'name':b['name'],'currency':currency,'amount_minor':_minor(b['amount_minor']),
-        'spent_minor':spent,'project':project,'start_date':start,'end_date':end});
+        'spent_minor':spent,'project':project,'workspace':b['workspace'],'start_date':start,'end_date':end});
     }
+    final linkedProjects=table('projects').where((p)=>p['lifehub_id']!=null&&accepts(p['lifehub_scope']??(p['company_id']==null?'personal':'work'))).toList();
+    final projectLinks=[for(final p in linkedProjects){'id':p['lifehub_id'],'name':p['name'],'title':p['lifehub_title']??p['name'],'scope':p['lifehub_scope']??(p['company_id']==null?'personal':'work'),'status':p['lifehub_status']??0}];
+    projects.addAll(linkedProjects.map((p)=>p['name'] as String));
+    final projectByName={for(final p in projectLinks)p['name']:p};
+    final projectReserves=<String,Map<String,Object?>>{};
     final savingTotals=<String,int>{};
     for(final s in table('savings').where((s)=>ids.contains(s['wallet_id']))){
       final c=_currency(walletById[s['wallet_id']]!['currency']);
       savingTotals.update(c,(n)=>n+_minor(s['amount_minor']),ifAbsent:()=>_minor(s['amount_minor']));
+      final p=projectByName[s['project']];
+      if(p!=null&&p['scope']==(walletById[s['wallet_id']]!['company_id']==null?'personal':'work')){
+        final key=jsonEncode([p['id'],c]);
+        final r=projectReserves.putIfAbsent(key,()=>{'id':p['id'],'project':p['name'],'currency':c,'amount_minor':0});
+        r['amount_minor']=(r['amount_minor'] as int)+_minor(s['amount_minor']);
+      }
     }
     final wallets=[for(final w in selectedWallets) {'name':w['name'],'currency':_currency(w['currency']),
       'amount_minor':_minor(w['balance_minor']),'threshold_minor':pocket[w['id']]}];
@@ -60,7 +71,7 @@ Map<String,Object?> buildLifeHubSnapshot(Map<String,List<Map<String,Object?>>> t
     final result={'format':'ExpenseHub.finance','version':1,'created':created,'scope':scope,
       'spending':groups.values.toList(),'wallets':wallets,'budgets':budgets,
       'savings':[for(final s in savingTotals.entries){'currency':s.key,'amount_minor':s.value}],
-      'upcoming':upcoming,'projects':projects.toList()..sort()};
+      'upcoming':upcoming,'project_links':projectLinks,'project_savings':projectReserves.values.toList(),'projects':projects.toList()..sort()};
     return result;
   }
 

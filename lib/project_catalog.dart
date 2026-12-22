@@ -20,7 +20,8 @@ class ProjectCatalog {
     if(response==null)return null;
     return apply(repo.db,response['catalog'] as String,response['scope'] as String);
   }
-  static Future<bool> openLifeHub() async => await channel.invokeMethod<bool>('openLifeHub')??false;
+  static Future<bool> openLifeHub([String? id,bool create=false]) async => await channel.invokeMethod<bool>('openLifeHub',{'projectId':id,'createProject':create})??false;
+  static Future<String?> takeProject()=>channel.invokeMethod<String>('takeProject');
   static Future<int> apply(Database db,String raw,String scope) async {
     final payload=jsonDecode(raw) as Map;
     if(payload['format']!='LifeHub.projects'||payload['version']!=1||!['personal','work','all'].contains(scope))throw const FormatException('Unsupported project catalog');
@@ -54,9 +55,25 @@ class ProjectCatalog {
           await tx.update('projects',{'lifehub_status':3},where:'lifehub_id=?',whereArgs:[id]);continue;
         }
         final data=<String,Object?>{'lifehub_id':id,'lifehub_title':title,'lifehub_scope':workspace,'lifehub_due':p['due'],'lifehub_status':p['done']==true?1:0};
-        if(matches.isNotEmpty){await tx.update('projects',data,where:'lifehub_id=?',whereArgs:[id]);continue;}
         // Only a user-selected legacy link can adopt a pre-existing financial project.
         final legacy=local.where((r)=>r['name']==p['legacy_name']&&r['lifehub_id']==null&&projectWorkspace(r)==workspace&&!claimed.contains(r['name'])).toList();
+        if(matches.isNotEmpty){
+          final current=matches.single;
+          if(legacy.length==1 && current['name']!=legacy.single['name']){
+            final alias=current['name'];
+            bool used=false;
+            for(final table in ['expenses','budgets','savings','reports','project_people']){
+              if((await tx.query(table,where:'project=?',whereArgs:[alias],limit:1)).isNotEmpty){used=true;break;}
+            }
+            if(!used&&current['company_id']==null){
+              await tx.delete('projects',where:'lifehub_id=?',whereArgs:[id]);
+              final name=legacy.single['name'] as String;
+              claimed.add(name);
+              await tx.update('projects',data,where:'name=?',whereArgs:[name]);continue;
+            }
+          }
+          await tx.update('projects',data,where:'lifehub_id=?',whereArgs:[id]);continue;
+        }
         if(legacy.length==1){final name=legacy.single['name'] as String;claimed.add(name);await tx.update('projects',data,where:'name=?',whereArgs:[name]);continue;}
         var name=title;
         if(names.contains(name))name='$title · ${id.substring(0,8)}';

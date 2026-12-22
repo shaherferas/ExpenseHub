@@ -23,6 +23,11 @@ class MainActivity : FlutterFragmentActivity() {
     private val permissionRequest = 7134
     private var permissionResult: MethodChannel.Result? = null
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "expensehub/lifehub_connect").setMethodCallHandler { call, result ->
@@ -40,8 +45,18 @@ class MainActivity : FlutterFragmentActivity() {
                 "openLifeHub" -> {
                     try {
                         val launch=packageManager.getLaunchIntentForPackage(LifeHubSharing.companion)
-                        if(launch==null) result.success(false) else { startActivity(launch); result.success(true) }
+                        if(launch==null) result.success(false) else {
+                            val id=call.argument<String>("projectId")
+                            if(id!=null && id.matches(Regex("^[0-9a-f-]{36}$")))launch.putExtra("lifehubProjectId",id)
+                            if(call.argument<Boolean>("createProject")==true)launch.putExtra("lifehubCreateProject",true)
+                            startActivity(launch); result.success(true)
+                        }
                     } catch(_:Exception){ result.success(false) }
+                }
+                "takeProject" -> {
+                    val id=intent?.getStringExtra("lifehubProjectId")
+                    intent?.removeExtra("lifehubProjectId")
+                    result.success(id?.takeIf{it.matches(Regex("^[0-9a-f-]{36}$"))})
                 }
                 "read" -> Thread {
                     try {
