@@ -11,10 +11,8 @@ import 'package:path_provider/path_provider.dart';
 import 'store.dart';
 import 'lifehub_bridge.dart';
 import 'connect_settings.dart';
+import 'backup_restore.dart';
 
-// Stable, explicit whitelist. Auth secrets live separately in device secure storage.
-const backupTables=['currencies','people_types','companies','people','vendors','expense_types','projects','wallets','profile_companies','preferences','project_people','reports','exchange_rates','budgets','wallet_funds','savings','expenses','wallet_transfers','automation_rules','smart_notifications','pocket_money','planned_transactions','planned_history','assistant_messages'];
-const maxBackupBytes=100*1024*1024;
 Future<SecretKey> backupKey(String password,List<int> salt)=>Pbkdf2(macAlgorithm:Hmac.sha256(),iterations:210000,bits:256).deriveKey(secretKey:SecretKey(utf8.encode(password)),nonce:salt);
 Future<Uint8List> encryptBackup(Map<String,Object?> args) async {
  final random=Random.secure();final salt=List<int>.generate(16,(_)=>random.nextInt(256));
@@ -87,43 +85,8 @@ class _BackupPageState extends State<BackupPage>{
    update('Verifying encrypted backup…');
    final input=File(path);if(await input.length()>maxBackupBytes)throw const FormatException('Backup exceeds the 100 MB file limit.');
    final text=await compute(decryptBackup,{'bytes':await input.readAsBytes(),'password':pass});
-   final data=jsonDecode(text) as Map;
-   if(data['format']!='ExpenseHub.data'||![5,6,7,8,9].contains(data['schema']))throw const FormatException('This backup requires a compatible ExpenseHub version.');
-   final source=data['tables'] as Map,files=data['files'] as Map;
-   if(data['schema']==5&&!source.containsKey('wallet_transfers'))source['wallet_transfers']=[];
-   if(data['schema']==5||data['schema']==6){source['automation_rules']=[];source['smart_notifications']=[];}
-   if((data['schema'] as int)<8){for(final t in ['pocket_money','planned_transactions','planned_history','assistant_messages']){source[t]=[];}}
-   if((data['schema'] as int)<9){
-     for(final row in source['projects'] as List){(row as Map).addAll({'lifehub_id':null,'lifehub_title':null,'lifehub_scope':null,'lifehub_due':null,'lifehub_status':0});}
-     for(final row in source['savings'] as List){(row as Map)['project']='';}
-   }
-   if(source.length!=backupTables.length||!backupTables.every(source.containsKey))throw const FormatException('Backup is missing required tables.');
-   final db=widget.repo.db;final tables=<String,List<Map<String,Object?>>>{};
-   for(final t in backupTables){
-    final cols=(await db.rawQuery('PRAGMA table_info($t)')).map((r)=>r['name'] as String).toSet();
-    tables[t]=[for(final row in source[t] as List)Map<String,Object?>.from(row as Map)];
-    for(final row in tables[t]!){if(row.keys.toSet().length!=cols.length||!cols.containsAll(row.keys)||row.values.any((v)=>v!=null&&v is! String&&v is! num))throw const FormatException('Invalid backup table structure.');}
-   }
-   final root=await getApplicationDocumentsDirectory();final dir=await Directory(p.join(root.path,'restored_${DateTime.now().microsecondsSinceEpoch}')).create();
-   bool committed=false;
-   try{
-    final restored=<String,String>{};int total=0;
-    for(final entry in files.entries){final id=entry.key as String;if(!RegExp(r'^file_[0-9]+$').hasMatch(id))throw const FormatException('Invalid attachment ID.');
-     final f=entry.value as Map;final name=p.basename(f['name'] as String);if(name.isEmpty||name=='.'||name=='..')throw const FormatException('Invalid attachment name.');
-     final bytes=base64Decode(f['data'] as String);total+=bytes.length;if(total>maxBackupBytes)throw const FormatException('Restored files exceed size limit.');
-     final target=File(p.join(dir.path,'${id}_$name'));await target.writeAsBytes(bytes,flush:true);restored[id]=target.path;
-    }
-    String resolve(Object? id){final path=restored[id];if(path==null)throw const FormatException('Missing backup attachment.');return path;}
-    for(final e in tables['expenses']!){e['attachments']=jsonEncode([for(final id in jsonDecode(e['attachments'] as String) as List)resolve(id)]);}
-    for(final w in tables['wallets']!){if(w['cover']!=null)w['cover']=resolve(w['cover']);}
-    update('Restoring database…');
-    await db.transaction((tx)async{
-     for(final t in backupTables.reversed){await tx.delete(t);}
-     for(final t in backupTables){for(final row in tables[t]!){await tx.insert(t,row);}}
-     final fk=await tx.rawQuery('PRAGMA foreign_key_check');if(fk.isNotEmpty)throw const FormatException('Backup contains invalid references.');
-    });committed=true;
-    update('Restore completed: ${tables['expenses']!.length} expenses, ${tables['wallets']!.length} wallets and ${files.length} files. Return to Home to refresh.');
-   }finally{if(!committed&&await dir.exists())await dir.delete(recursive:true);}
+   final counts=await restoreExpenseBackup(widget.repo.db,text,await getApplicationDocumentsDirectory(),onProgress:update);
+   update('Restore completed: ${counts.expenses} expenses, ${counts.wallets} wallets and ${counts.files} files. Return to Home to refresh.');
   });
  }
  Future<void> exportLifeHub() async {

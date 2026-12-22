@@ -103,7 +103,7 @@ jobs:
       - name: Analyze source
         run: flutter analyze --no-fatal-infos --no-fatal-warnings lib
       - name: Offline intelligence tests
-        run: flutter test test/intelligence_test.dart test/lifehub_bridge_test.dart test/project_catalog_test.dart
+        run: flutter test test/intelligence_test.dart test/lifehub_bridge_test.dart test/project_catalog_test.dart test/backup_restore_test.dart
       - name: Build environment diagnostics
         run: flutter doctor -v
       - name: Build installable APK
