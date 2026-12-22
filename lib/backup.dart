@@ -12,6 +12,8 @@ import 'store.dart';
 import 'lifehub_bridge.dart';
 import 'connect_settings.dart';
 import 'backup_restore.dart';
+import 'ai_report.dart';
+import 'ai_report_page.dart';
 
 Future<SecretKey> backupKey(String password,List<int> salt)=>Pbkdf2(macAlgorithm:Hmac.sha256(),iterations:210000,bits:256).deriveKey(secretKey:SecretKey(utf8.encode(password)),nonce:salt);
 Future<Uint8List> encryptBackup(Map<String,Object?> args) async {
@@ -67,7 +69,7 @@ class _BackupPageState extends State<BackupPage>{
    for(final e in tables['expenses']!){final ids=<String>[];for(final path in (jsonDecode(e['attachments'] as String) as List)){ids.add(await add(path as String));}e['attachments']=jsonEncode(ids);}
    for(final w in tables['wallets']!){final cover=w['cover'] as String?;if(cover!=null)w['cover']=await add(cover);}
    update('Encrypting backup…');
-   final payload=jsonEncode({'format':'ExpenseHub.data','schema':9,'created':DateTime.now().toUtc().toIso8601String(),'tables':tables,'files':files});
+   final payload=jsonEncode({'format':'ExpenseHub.data','schema':10,'created':DateTime.now().toUtc().toIso8601String(),'tables':tables,'files':files});
    final bytes=await compute(encryptBackup,{'payload':payload,'password':pass});
    if(bytes.length>maxBackupBytes)throw const FormatException('Backup exceeds the 100 MB file limit.');
    update('Choose where to save your backup.');
@@ -119,6 +121,6 @@ class _BackupPageState extends State<BackupPage>{
  @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Backup & restore')),body:ListView(padding:const EdgeInsets.all(20),children:[
  const Text('Full local data backup',style:TextStyle(fontSize:22,fontWeight:FontWeight.bold)),const SizedBox(height:8),
  const Text('Includes expenses, wallets and funding, companies, projects, people, vendors, reports, currencies, exchange rates, budgets, savings, profile data, automations, notification history, pocket money, planned transactions, conversation history, receipt attachments and wallet covers. Passwords, PINs, biometric settings and login tokens are not exported.'),
- const SizedBox(height:20),FilledButton.icon(onPressed:busy?null:exportData,icon:const Icon(Icons.file_upload_outlined),label:const Text('Export full backup')),OutlinedButton.icon(onPressed:busy?null:importData,icon:const Icon(Icons.file_download_outlined),label:const Text('Import full backup')),const Divider(),const Text('LifeHub integration (read-only summary)'),FilledButton.icon(onPressed:busy?null:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const LifeHubSharingPage())),icon:const Icon(Icons.sync),label:const Text('LifeHub Connect · automatic sync')),OutlinedButton.icon(onPressed:busy?null:exportLifeHub,icon:const Icon(Icons.sync_alt),label:const Text('Export LifeHub summary')),if(busy)const LinearProgressIndicator(),if(status.isNotEmpty)Padding(padding:const EdgeInsets.only(top:16),child:Text(status)),const SizedBox(height:16),const Text('Backups are password-encrypted. Restore replaces current records; keep a separate backup before importing. Maximum backup file size: 100 MB.')
+ const SizedBox(height:20),FilledButton.icon(onPressed:busy?null:exportData,icon:const Icon(Icons.file_upload_outlined),label:const Text('Export full backup')),OutlinedButton.icon(onPressed:busy?null:importData,icon:const Icon(Icons.file_download_outlined),label:const Text('Import full backup')),OutlinedButton.icon(onPressed:busy?null:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>AiReportPage(app:'ExpenseHub',details:'Include ledger descriptions, notes, people/vendor names, project and wallet labels, budget and planned transaction details.',buildReport:(full)=>expenseAiReport(widget.repo,full)))),icon:const Icon(Icons.auto_awesome_outlined),label:const Text('Export for ChatGPT / AI')),const Divider(),const Text('LifeHub integration (read-only summary)'),FilledButton.icon(onPressed:busy?null:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const LifeHubSharingPage())),icon:const Icon(Icons.sync),label:const Text('LifeHub Connect · automatic sync')),OutlinedButton.icon(onPressed:busy?null:exportLifeHub,icon:const Icon(Icons.sync_alt),label:const Text('Export LifeHub summary')),if(busy)const LinearProgressIndicator(),if(status.isNotEmpty)Padding(padding:const EdgeInsets.only(top:16),child:Text(status)),const SizedBox(height:16),const Text('Backups are password-encrypted. Restore replaces current records; keep a separate backup before importing. Maximum backup file size: 100 MB.')
  ]));
 }

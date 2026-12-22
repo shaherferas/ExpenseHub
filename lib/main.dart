@@ -12,6 +12,7 @@ import 'package:path/path.dart' as p;
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'store.dart';
 import 'project_catalog.dart';
+import 'people_sync.dart';
 import 'management.dart';
 import 'auth.dart';
 import 'advanced.dart';
@@ -48,6 +49,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       try{
         final repo=widget.repo as SqliteRepository;
         try{await ProjectCatalog.sync(repo);}catch(_){}
+        try{await syncExpensePeople(repo);}catch(_){}
         if(!mounted||!foreground||!auth.signedIn||auth.locked||ModalRoute.of(context)?.isCurrent!=true)return;
         final id=await ProjectCatalog.takeProject();
         if(id==null||!mounted||auth.locked||!auth.signedIn)return;
@@ -70,9 +72,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     if(!mounted||action==null)return;
     if(action=='scan'){await edit(null,true);}else if(action=='expense'){await edit();}else if(action=='planner'||action=='pocket'){await openPlanner(pocket:action=='pocket');}else{await manage(action);}
   }
-  Future<void> manage(String section) async { if(widget.repo is! SqliteRepository)return; if(['projects','budgets','savings'].contains(section)){try{await ProjectCatalog.sync(widget.repo as SqliteRepository);}catch(_){}}if(!mounted)return;await Navigator.push(context,MaterialPageRoute(builder:(_)=>Management(widget.repo as SqliteRepository,initialSection:section)));if(mounted)refresh(); }
+  Future<void> manage(String section) async { if(widget.repo is! SqliteRepository)return; if(['projects','budgets','savings'].contains(section)){try{await ProjectCatalog.sync(widget.repo as SqliteRepository);}catch(_){}
+      try{await syncExpensePeople(widget.repo as SqliteRepository);}catch(_){}}if(!mounted)return;await Navigator.push(context,MaterialPageRoute(builder:(_)=>Management(widget.repo as SqliteRepository,initialSection:section)));if(mounted)refresh(); }
   Future<void> edit([Map<String,Object?>? row, bool scan=false]) async {
-    if(widget.repo is SqliteRepository){try{await ProjectCatalog.sync(widget.repo as SqliteRepository);}catch(_){}}
+    if(widget.repo is SqliteRepository){try{await ProjectCatalog.sync(widget.repo as SqliteRepository);}catch(_){}
+      try{await syncExpensePeople(widget.repo as SqliteRepository);}catch(_){}}
     final repo=widget.repo;
     final projects=repo is SqliteRepository?(await repo.db.query('projects',orderBy:'name')).where((p)=>projectWorkspace(p)==workspace&&projectActive(p)).map((p)=>p['name'] as String).toList():await repo.projects(); if(!mounted)return;
     final result=await Navigator.push<bool>(context,MaterialPageRoute(builder:(_)=>Editor(widget.repo,workspace,projects,row,scan:scan)));
@@ -89,8 +93,8 @@ class Editor extends StatefulWidget {
 }
 class _EditorState extends State<Editor>{
  final form=GlobalKey<FormState>();late final TextEditingController description,amount,notes;late String currency,category,project,source,date;int? walletId,personId,reportId,vendorId; List<Map<String,Object?>> wallets=[],people=[],reports=[],vendors=[];List<String> configuredTypes=[],configuredCurrencies=[];Map<String,String> projectLabels={}; bool busy=false;
- Future<void> loadLinks() async {final repo=widget.repo;if(repo is! SqliteRepository)return;final w=await repo.db.query('wallets');final pr=await repo.db.query('projects');final pe=await repo.db.query('people');final re=await repo.db.query('reports');final ve=await repo.db.query('vendors',orderBy:'name');final ty=await repo.db.query('expense_types',where:'workspace=?',whereArgs:[widget.workspace],orderBy:'name');final cu=await repo.db.query('currencies',orderBy:'code');final pref=await repo.db.query('preferences',where:"key='default_currency'");if(mounted)setState((){wallets=w;projectLabels={for(final p in pr)p['name'] as String:projectLabel(p)};people=pe;reports=re;vendors=ve;configuredTypes=ty.map((r)=>r['name'] as String).toList();configuredCurrencies=cu.map((r)=>r['code'] as String).toList();if(widget.row==null&&walletId==null&&pref.isNotEmpty)currency=pref.first['value'] as String;});}
- Widget linkPicker(String label,int? value,List<Map<String,Object?>> rows,ValueChanged<int?> change,{bool required=false})=>DropdownButtonFormField<int>(key:ValueKey('$label:$value'),value:rows.any((r)=>r['id']==value)?value:null,decoration:InputDecoration(labelText:label),items:[if(!required)const DropdownMenuItem<int>(value:null,child:Text('None')),for(final r in rows)DropdownMenuItem(value:r['id'] as int,child:Text(r['name'] as String))],onChanged:(v)=>setState(()=>change(v)),validator:required?(v)=>v==null?'Select a wallet':null:null);
+ Future<void> loadLinks() async {final repo=widget.repo;if(repo is! SqliteRepository)return;final w=await repo.db.query('wallets');final pr=await repo.db.query('projects');final pe=await repo.db.query('people');final re=await repo.db.query('reports');final ve=await repo.db.query('vendors',orderBy:'name');final ty=await repo.db.query('expense_types',where:'workspace=?',whereArgs:[widget.workspace],orderBy:'name');final cu=await repo.db.query('currencies',orderBy:'code');final pref=await repo.db.query('preferences',where:"key='default_currency'");if(mounted)setState((){wallets=w;projectLabels={for(final p in pr)p['name'] as String:projectLabel(p)};people=pe.where((r)=>contactActive(r)||r['id']==personId).toList();reports=re;vendors=ve.where((r)=>contactActive(r)||r['id']==vendorId).toList();configuredTypes=ty.map((r)=>r['name'] as String).toList();configuredCurrencies=cu.map((r)=>r['code'] as String).toList();if(widget.row==null&&walletId==null&&pref.isNotEmpty)currency=pref.first['value'] as String;});}
+ Widget linkPicker(String label,int? value,List<Map<String,Object?>> rows,ValueChanged<int?> change,{bool required=false})=>DropdownButtonFormField<int>(key:ValueKey('$label:$value'),value:rows.any((r)=>r['id']==value)?value:null,decoration:InputDecoration(labelText:label),items:[if(!required)const DropdownMenuItem<int>(value:null,child:Text('None')),for(final r in rows)DropdownMenuItem(value:r['id'] as int,child:Text(contactLabel(r)))],onChanged:(v)=>setState(()=>change(v)),validator:required?(v)=>v==null?'Select a wallet':null:null);
  bool scanning=false; List<String> attachments=[];
  Future<void> attach(String path) async {final dir=await getApplicationDocumentsDirectory();final target=await Directory(p.join(dir.path,'receipts')).create(recursive:true);final file=await File(path).copy(p.join(target.path,'${DateTime.now().microsecondsSinceEpoch}_${p.basename(path)}'));if(mounted)setState(()=>attachments.add(file.path));}
  Future<void> pickFile() async {try{final result=await FilePicker.platform.pickFiles();final path=result?.files.single.path;if(path!=null)await attach(path);}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));}}

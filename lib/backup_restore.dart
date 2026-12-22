@@ -13,7 +13,7 @@ Future<({int expenses,int wallets,int files})> restoreExpenseBackup(
  Database db,String plaintext,Directory root,{void Function(String)? onProgress}
 ) async {
  final decoded=jsonDecode(plaintext);
- if(decoded is! Map||decoded['format']!='ExpenseHub.data'||![5,6,7,8,9].contains(decoded['schema'])||decoded['schema'] is! int){
+ if(decoded is! Map||decoded['format']!='ExpenseHub.data'||![5,6,7,8,9,10].contains(decoded['schema'])||decoded['schema'] is! int){
   throw const FormatException('This backup requires a compatible ExpenseHub version.');
  }
  final schema=decoded['schema'] as int;
@@ -51,6 +51,7 @@ Future<({int expenses,int wallets,int files})> restoreExpenseBackup(
   }
   for(final row in tables['savings']??<Map<String,Object?>>[]){row.putIfAbsent('project',()=>'');}
  }
+ if(schema<10){for(final table in ['people','vendors']){for(final row in tables[table]??<Map<String,Object?>>[]){row.putIfAbsent('peoplehub_id',()=>null);row.putIfAbsent('peoplehub_name',()=>null);row.putIfAbsent('peoplehub_archived',()=>0);}}}
  if(tables.length!=backupTables.length||!backupTables.every(tables.containsKey))throw const FormatException('Backup is missing required tables.');
  for(final name in backupTables){
   final cols=(await db.rawQuery('PRAGMA table_info($name)')).map((r)=>r['name'] as String).toSet();

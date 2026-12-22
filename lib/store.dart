@@ -21,10 +21,10 @@ class SqliteRepository implements ExpenseRepository {
   SqliteRepository(this.db);
   static Future<SqliteRepository> open() async {
     if (Platform.isWindows || Platform.isLinux) { sqfliteFfiInit(); databaseFactory = databaseFactoryFfi; }
-    final db = await openDatabase(p.join(await getDatabasesPath(),'expensehub.db'), version:9,onUpgrade:(db,old,v) async { if(old<2) await upgrade(db); if(old<3) await upgrade3(db); if(old<4) await upgrade4(db); if(old<5) await upgrade5(db); if(old<6) await upgrade6(db); if(old<7) await upgrade7(db); if(old<8) await upgrade8(db); if(old<9) await upgrade9(db); },onCreate:(db,v) async {
+    final db = await openDatabase(p.join(await getDatabasesPath(),'expensehub.db'), version:10,onUpgrade:(db,old,v) async { if(old<2) await upgrade(db); if(old<3) await upgrade3(db); if(old<4) await upgrade4(db); if(old<5) await upgrade5(db); if(old<6) await upgrade6(db); if(old<7) await upgrade7(db); if(old<8) await upgrade8(db); if(old<9) await upgrade9(db); if(old<10) await upgrade10(db); },onCreate:(db,v) async {
       await db.execute("CREATE TABLE expenses(id TEXT PRIMARY KEY, workspace TEXT NOT NULL, owner_id TEXT NOT NULL DEFAULT 'local', description TEXT NOT NULL, amount_minor INTEGER NOT NULL CHECK(amount_minor > 0), currency TEXT NOT NULL, category TEXT NOT NULL, project TEXT NOT NULL, source TEXT NOT NULL, date TEXT NOT NULL, notes TEXT NOT NULL, updated_at TEXT NOT NULL)");
       await db.execute('CREATE TABLE projects(name TEXT PRIMARY KEY)');
-      await db.execute('CREATE INDEX expense_workspace_date ON expenses(workspace,date)'); await upgrade(db); await upgrade3(db); await upgrade4(db); await upgrade5(db); await upgrade6(db); await upgrade7(db); await upgrade8(db); await upgrade9(db);
+      await db.execute('CREATE INDEX expense_workspace_date ON expenses(workspace,date)'); await upgrade(db); await upgrade3(db); await upgrade4(db); await upgrade5(db); await upgrade6(db); await upgrade7(db); await upgrade8(db); await upgrade9(db); await upgrade10(db);
     });
     return SqliteRepository(db);
   }
@@ -97,6 +97,14 @@ class SqliteRepository implements ExpenseRepository {
     await db.execute("ALTER TABLE savings ADD COLUMN project TEXT NOT NULL DEFAULT ''");
     await db.execute("CREATE INDEX saving_project ON savings(project)");
   }
+  static Future<void> upgrade10(Database db) async {
+    for(final table in ['people','vendors']){
+      await db.execute("ALTER TABLE $table ADD COLUMN peoplehub_id TEXT");
+      await db.execute("ALTER TABLE $table ADD COLUMN peoplehub_name TEXT");
+      await db.execute("ALTER TABLE $table ADD COLUMN peoplehub_archived INTEGER NOT NULL DEFAULT 0");
+      await db.execute("CREATE UNIQUE INDEX ${table}_peoplehub_id ON $table(peoplehub_id)");
+    }
+  }
   Future<void> changeTransfer(Map<String,Object?> value,{int? id}) async {
     await db.transaction((tx) async {
       final from=value['from_wallet'] as int,to=value['to_wallet'] as int,debit=value['debit_minor'] as int,credit=value['credit_minor'] as int;
@@ -144,6 +152,13 @@ class SqliteRepository implements ExpenseRepository {
   @override Future<void> save(Map<String,Object?> expense) async { await db.transaction((tx) async {
     final old=await tx.query('expenses',where:'id=?',whereArgs:[expense['id']]);
     if(old.isNotEmpty && old.first['wallet_id']!=null) await tx.rawUpdate('UPDATE wallets SET balance_minor=balance_minor+? WHERE id=?',[old.first['amount_minor'],old.first['wallet_id']]);
+    for(final link in {'people':'person_id','vendors':'vendor_id'}.entries){
+      final id=expense[link.value];
+      if(id!=null&&(old.isEmpty||old.first[link.value]!=id)){
+        final rows=await tx.query(link.key,where:'id=? AND peoplehub_archived=0',whereArgs:[id]);
+        if(rows.isEmpty)throw StateError('Choose an active contact.');
+      }
+    }
     final report=expense['report_id'];
     if(report!=null){final rr=await tx.query('reports',where:'id=? AND project=?',whereArgs:[report,expense['project']]);if(rr.isEmpty)throw StateError('Report must belong to the expense project');}
     final wallet=expense['wallet_id'];

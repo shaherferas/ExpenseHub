@@ -54,13 +54,15 @@ jobs:
           s = s.replace('</application>', '<receiver android:name=".SmartAlarmReceiver" android:exported="false"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/></intent-filter></receiver>\n    </application>', 1)
           s = s.replace('</application>', '<provider android:name=".LifeHubProvider" android:authorities="com.expensehub.expensehub.lifehub" android:exported="true" android:grantUriPermissions="false"/>\n    </application>', 1)
           if '</queries>' in s:
-              s = s.replace('</queries>', '<package android:name="com.shaherferas.lifehub"/></queries>', 1)
+              s = s.replace('</queries>', '<package android:name="com.shaherferas.lifehub"/><package android:name="com.shaherferas.peoplehub"/></queries>', 1)
           else:
-              s = s.replace('</manifest>', '<queries><package android:name="com.shaherferas.lifehub"/></queries></manifest>', 1)
+              s = s.replace('</manifest>', '<queries><package android:name="com.shaherferas.lifehub"/><package android:name="com.shaherferas.peoplehub"/></queries></manifest>', 1)
+          s = s.replace('</application>', '<provider android:name=".CompanionSummaryProvider" android:authorities="com.expensehub.expensehub.peoplehub" android:exported="true" android:grantUriPermissions="false"/>\n    </application>', 1)
           manifest.write_text(s)
           for f in root.rglob('MainActivity.kt'):
               f.write_text(pathlib.Path('android_support/MainActivity.kt').read_text())
               (f.parent/'LifeHubProvider.kt').write_text(pathlib.Path('android_support/LifeHubProvider.kt').read_text())
+              (f.parent/'HubLink.kt').write_text(pathlib.Path('android_support/HubLink.kt').read_text())
           for f in (root / 'res').glob('values*/styles.xml'):
               s=f.read_text()
               for old,new in [('Theme.Light.NoTitleBar','Theme.AppCompat.Light.NoActionBar'),('Theme.Black.NoTitleBar','Theme.AppCompat.NoActionBar')]:
@@ -103,7 +105,7 @@ jobs:
       - name: Analyze source
         run: flutter analyze --no-fatal-infos --no-fatal-warnings lib
       - name: Offline intelligence tests
-        run: flutter test test/intelligence_test.dart test/lifehub_bridge_test.dart test/project_catalog_test.dart test/backup_restore_test.dart
+        run: flutter test test/intelligence_test.dart test/lifehub_bridge_test.dart test/project_catalog_test.dart test/backup_restore_test.dart test/people_sync_test.dart
       - name: Build environment diagnostics
         run: flutter doctor -v
       - name: Build installable APK
