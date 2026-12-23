@@ -16,14 +16,68 @@ import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 
 class MainActivity : FlutterFragmentActivity() {
     private val channel = "expensehub/smart_notifications"
     private val permissionRequest = 7134
     private var permissionResult: MethodChannel.Result? = null
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        AssistantContext.bind(this, flutterEngine)
+        HubLink.bind(this, flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "expensehub/lifehub_connect").setMethodCallHandler { call, result ->
+            try {
+                when(call.method) {
+                    "status" -> result.success(LifeHubSharing.status(this))
+                    "enable" -> { LifeHubSharing.enable(this, call.argument<String>("scope") ?: "", call.argument<String>("fingerprint") ?: ""); result.success(true) }
+                    "disable" -> { LifeHubSharing.disable(this); result.success(true) }
+                    else -> result.notImplemented()
+                }
+            } catch (_: Exception) { result.error("connection", "LifeHub connection could not be updated.", null) }
+        }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "expensehub/project_catalog").setMethodCallHandler { call,result ->
+            when(call.method) {
+                "openLifeHub" -> {
+                    try {
+                        val launch=packageManager.getLaunchIntentForPackage(LifeHubSharing.companion)
+                        if(launch==null) result.success(false) else {
+                            val id=call.argument<String>("projectId")
+                            if(id!=null && id.matches(Regex("^[0-9a-f-]{36}$")))launch.putExtra("lifehubProjectId",id)
+                            if(call.argument<Boolean>("createProject")==true)launch.putExtra("lifehubCreateProject",true)
+                            startActivity(launch); result.success(true)
+                        }
+                    } catch(_:Exception){ result.success(false) }
+                }
+                "takeProject" -> {
+                    val id=intent?.getStringExtra("lifehubProjectId")
+                    intent?.removeExtra("lifehubProjectId")
+                    result.success(id?.takeIf{it.matches(Regex("^[0-9a-f-]{36}$"))})
+                }
+                "read" -> Thread {
+                    try {
+                        val status=LifeHubSharing.status(this)
+                        if(status["enabled"]!=true) { runOnUiThread { result.success(null) }; return@Thread }
+                        val uri=Uri.parse("content://com.shaherferas.lifehub.projects/catalog/v1")
+                        require(packageManager.resolveContentProvider(uri.authority!!,0)?.packageName==LifeHubSharing.companion)
+                        val raw=contentResolver.openInputStream(uri)?.use { input ->
+                            val out=ByteArrayOutputStream(); val buf=ByteArray(8192)
+                            while(true) { val n=input.read(buf); if(n<0)break; require(out.size()+n<=4*1024*1024); out.write(buf,0,n) }
+                            String(out.toByteArray(),Charsets.UTF_8)
+                        } ?: error("No project catalog")
+                        require(LifeHubSharing.status(this)==status)
+                        runOnUiThread { result.success(mapOf("catalog" to raw,"scope" to status["scope"])) }
+                    } catch(_:Exception){ runOnUiThread { result.error("projects","Project sync unavailable. Reauthorize in LifeHub and open it to publish projects.",null) } }
+                }.start()
+                else -> result.notImplemented()
+            }
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channel).setMethodCallHandler { call, result ->
             try {
                 when (call.method) {

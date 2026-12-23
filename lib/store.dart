@@ -3,6 +3,9 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+String projectWorkspace(Map<String,Object?> p) => (p['lifehub_scope'] as String?) ?? (p['company_id']==null?'personal':'work');
+String projectLabel(Map<String,Object?> p) => (p['lifehub_title'] as String?) ?? p['name'] as String;
+bool projectActive(Map<String,Object?> p) => p['lifehub_status']==null||p['lifehub_status']==0;
 abstract interface class ExpenseRepository {
   Future<List<Map<String,Object?>>> list(String workspace);
   Future<void> save(Map<String,Object?> expense);
@@ -18,10 +21,10 @@ class SqliteRepository implements ExpenseRepository {
   SqliteRepository(this.db);
   static Future<SqliteRepository> open() async {
     if (Platform.isWindows || Platform.isLinux) { sqfliteFfiInit(); databaseFactory = databaseFactoryFfi; }
-    final db = await openDatabase(p.join(await getDatabasesPath(),'expensehub.db'), version:8,onUpgrade:(db,old,v) async { if(old<2) await upgrade(db); if(old<3) await upgrade3(db); if(old<4) await upgrade4(db); if(old<5) await upgrade5(db); if(old<6) await upgrade6(db); if(old<7) await upgrade7(db); if(old<8) await upgrade8(db); },onCreate:(db,v) async {
+    final db = await openDatabase(p.join(await getDatabasesPath(),'expensehub.db'), version:10,onUpgrade:(db,old,v) async { if(old<2) await upgrade(db); if(old<3) await upgrade3(db); if(old<4) await upgrade4(db); if(old<5) await upgrade5(db); if(old<6) await upgrade6(db); if(old<7) await upgrade7(db); if(old<8) await upgrade8(db); if(old<9) await upgrade9(db); if(old<10) await upgrade10(db); },onCreate:(db,v) async {
       await db.execute("CREATE TABLE expenses(id TEXT PRIMARY KEY, workspace TEXT NOT NULL, owner_id TEXT NOT NULL DEFAULT 'local', description TEXT NOT NULL, amount_minor INTEGER NOT NULL CHECK(amount_minor > 0), currency TEXT NOT NULL, category TEXT NOT NULL, project TEXT NOT NULL, source TEXT NOT NULL, date TEXT NOT NULL, notes TEXT NOT NULL, updated_at TEXT NOT NULL)");
       await db.execute('CREATE TABLE projects(name TEXT PRIMARY KEY)');
-      await db.execute('CREATE INDEX expense_workspace_date ON expenses(workspace,date)'); await upgrade(db); await upgrade3(db); await upgrade4(db); await upgrade5(db); await upgrade6(db); await upgrade7(db); await upgrade8(db);
+      await db.execute('CREATE INDEX expense_workspace_date ON expenses(workspace,date)'); await upgrade(db); await upgrade3(db); await upgrade4(db); await upgrade5(db); await upgrade6(db); await upgrade7(db); await upgrade8(db); await upgrade9(db); await upgrade10(db);
     });
     return SqliteRepository(db);
   }
@@ -84,6 +87,24 @@ class SqliteRepository implements ExpenseRepository {
     await db.execute("CREATE TRIGGER remove_pocket_wallet AFTER DELETE ON wallets BEGIN DELETE FROM pocket_money WHERE wallet_id=OLD.id; UPDATE automation_rules SET enabled=0,target_id=NULL WHERE kind='wallet_low' AND target_id=OLD.id; END");
     await db.execute("CREATE TRIGGER disable_deleted_budget_rules AFTER DELETE ON budgets BEGIN UPDATE automation_rules SET enabled=0,target_id=NULL WHERE kind='budget_threshold' AND target_id=OLD.id; END");
   }
+  static Future<void> upgrade9(Database db) async {
+    await db.execute("ALTER TABLE projects ADD COLUMN lifehub_id TEXT");
+    await db.execute("ALTER TABLE projects ADD COLUMN lifehub_title TEXT");
+    await db.execute("ALTER TABLE projects ADD COLUMN lifehub_scope TEXT");
+    await db.execute("ALTER TABLE projects ADD COLUMN lifehub_due TEXT");
+    await db.execute("ALTER TABLE projects ADD COLUMN lifehub_status INTEGER NOT NULL DEFAULT 0");
+    await db.execute("CREATE UNIQUE INDEX project_lifehub_id ON projects(lifehub_id)");
+    await db.execute("ALTER TABLE savings ADD COLUMN project TEXT NOT NULL DEFAULT ''");
+    await db.execute("CREATE INDEX saving_project ON savings(project)");
+  }
+  static Future<void> upgrade10(Database db) async {
+    for(final table in ['people','vendors']){
+      await db.execute("ALTER TABLE $table ADD COLUMN peoplehub_id TEXT");
+      await db.execute("ALTER TABLE $table ADD COLUMN peoplehub_name TEXT");
+      await db.execute("ALTER TABLE $table ADD COLUMN peoplehub_archived INTEGER NOT NULL DEFAULT 0");
+      await db.execute("CREATE UNIQUE INDEX ${table}_peoplehub_id ON $table(peoplehub_id)");
+    }
+  }
   Future<void> changeTransfer(Map<String,Object?> value,{int? id}) async {
     await db.transaction((tx) async {
       final from=value['from_wallet'] as int,to=value['to_wallet'] as int,debit=value['debit_minor'] as int,credit=value['credit_minor'] as int;
@@ -131,11 +152,18 @@ class SqliteRepository implements ExpenseRepository {
   @override Future<void> save(Map<String,Object?> expense) async { await db.transaction((tx) async {
     final old=await tx.query('expenses',where:'id=?',whereArgs:[expense['id']]);
     if(old.isNotEmpty && old.first['wallet_id']!=null) await tx.rawUpdate('UPDATE wallets SET balance_minor=balance_minor+? WHERE id=?',[old.first['amount_minor'],old.first['wallet_id']]);
+    for(final link in {'people':'person_id','vendors':'vendor_id'}.entries){
+      final id=expense[link.value];
+      if(id!=null&&(old.isEmpty||old.first[link.value]!=id)){
+        final rows=await tx.query(link.key,where:'id=? AND peoplehub_archived=0',whereArgs:[id]);
+        if(rows.isEmpty)throw StateError('Choose an active contact.');
+      }
+    }
     final report=expense['report_id'];
     if(report!=null){final rr=await tx.query('reports',where:'id=? AND project=?',whereArgs:[report,expense['project']]);if(rr.isEmpty)throw StateError('Report must belong to the expense project');}
     final wallet=expense['wallet_id'];
     if(wallet!=null){final w=await tx.query('wallets',where:'id=?',whereArgs:[wallet]);if(w.isEmpty||w.first['currency']!=expense['currency'])throw StateError('Wallet currency must match expense currency');final project=expense['project'];
-    if(project!=null&&project!=''){final pp=await tx.query('projects',where:'name=?',whereArgs:[project]);if(pp.isNotEmpty&&pp.first['company_id']!=null&&w.first['company_id']!=pp.first['company_id'])throw StateError('Choose a wallet belonging to the project company');}
+    if(project!=null&&project!=''){final pp=await tx.query('projects',where:'name=?',whereArgs:[project]);if(pp.isNotEmpty&&pp.first['lifehub_id']!=null&&projectWorkspace(pp.first)!=expense['workspace'])throw StateError('Project must belong to this workspace');if(pp.isNotEmpty&&pp.first['lifehub_id']!=null&&pp.first['lifehub_status']!=0&&(old.isEmpty||old.first['project']!=project))throw StateError('Choose an active project');if(pp.isNotEmpty&&pp.first['company_id']!=null&&w.first['company_id']!=pp.first['company_id'])throw StateError('Choose a wallet belonging to the project company');}
     await tx.rawUpdate('UPDATE wallets SET balance_minor=balance_minor-? WHERE id=?',[expense['amount_minor'],wallet]);}
     await tx.insert('expenses',expense,conflictAlgorithm:ConflictAlgorithm.replace);
   }); }

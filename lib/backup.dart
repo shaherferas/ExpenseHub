@@ -1,3 +1,4 @@
+import 'assistant_snapshot.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -9,10 +10,12 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'store.dart';
+import 'lifehub_bridge.dart';
+import 'connect_settings.dart';
+import 'backup_restore.dart';
+import 'ai_report.dart';
+import 'ai_report_page.dart';
 
-// Stable, explicit whitelist. Auth secrets live separately in device secure storage.
-const backupTables=['currencies','people_types','companies','people','vendors','expense_types','projects','wallets','profile_companies','preferences','project_people','reports','exchange_rates','budgets','wallet_funds','savings','expenses','wallet_transfers','automation_rules','smart_notifications','pocket_money','planned_transactions','planned_history','assistant_messages'];
-const maxBackupBytes=100*1024*1024;
 Future<SecretKey> backupKey(String password,List<int> salt)=>Pbkdf2(macAlgorithm:Hmac.sha256(),iterations:210000,bits:256).deriveKey(secretKey:SecretKey(utf8.encode(password)),nonce:salt);
 Future<Uint8List> encryptBackup(Map<String,Object?> args) async {
  final random=Random.secure();final salt=List<int>.generate(16,(_)=>random.nextInt(256));
@@ -67,7 +70,7 @@ class _BackupPageState extends State<BackupPage>{
    for(final e in tables['expenses']!){final ids=<String>[];for(final path in (jsonDecode(e['attachments'] as String) as List)){ids.add(await add(path as String));}e['attachments']=jsonEncode(ids);}
    for(final w in tables['wallets']!){final cover=w['cover'] as String?;if(cover!=null)w['cover']=await add(cover);}
    update('Encrypting backup…');
-   final payload=jsonEncode({'format':'ExpenseHub.data','schema':8,'created':DateTime.now().toUtc().toIso8601String(),'tables':tables,'files':files});
+   final payload=jsonEncode({'format':'ExpenseHub.data','schema':10,'created':DateTime.now().toUtc().toIso8601String(),'tables':tables,'files':files});
    final bytes=await compute(encryptBackup,{'payload':payload,'password':pass});
    if(bytes.length>maxBackupBytes)throw const FormatException('Backup exceeds the 100 MB file limit.');
    update('Choose where to save your backup.');
@@ -85,44 +88,40 @@ class _BackupPageState extends State<BackupPage>{
    update('Verifying encrypted backup…');
    final input=File(path);if(await input.length()>maxBackupBytes)throw const FormatException('Backup exceeds the 100 MB file limit.');
    final text=await compute(decryptBackup,{'bytes':await input.readAsBytes(),'password':pass});
-   final data=jsonDecode(text) as Map;
-   if(data['format']!='ExpenseHub.data'||![5,6,7,8].contains(data['schema']))throw const FormatException('This backup requires a compatible ExpenseHub version.');
-   final source=data['tables'] as Map,files=data['files'] as Map;
-   if(data['schema']==5&&!source.containsKey('wallet_transfers'))source['wallet_transfers']=[];
-   if(data['schema']==5||data['schema']==6){source['automation_rules']=[];source['smart_notifications']=[];}
-   if(data['schema']!=8){for(final t in ['pocket_money','planned_transactions','planned_history','assistant_messages']){source[t]=[];}}
-   if(source.length!=backupTables.length||!backupTables.every(source.containsKey))throw const FormatException('Backup is missing required tables.');
-   final db=widget.repo.db;final tables=<String,List<Map<String,Object?>>>{};
-   for(final t in backupTables){
-    final cols=(await db.rawQuery('PRAGMA table_info($t)')).map((r)=>r['name'] as String).toSet();
-    tables[t]=[for(final row in source[t] as List)Map<String,Object?>.from(row as Map)];
-    for(final row in tables[t]!){if(row.keys.toSet().length!=cols.length||!cols.containsAll(row.keys)||row.values.any((v)=>v!=null&&v is! String&&v is! num))throw const FormatException('Invalid backup table structure.');}
-   }
-   final root=await getApplicationDocumentsDirectory();final dir=await Directory(p.join(root.path,'restored_${DateTime.now().microsecondsSinceEpoch}')).create();
-   bool committed=false;
-   try{
-    final restored=<String,String>{};int total=0;
-    for(final entry in files.entries){final id=entry.key as String;if(!RegExp(r'^file_[0-9]+$').hasMatch(id))throw const FormatException('Invalid attachment ID.');
-     final f=entry.value as Map;final name=p.basename(f['name'] as String);if(name.isEmpty||name=='.'||name=='..')throw const FormatException('Invalid attachment name.');
-     final bytes=base64Decode(f['data'] as String);total+=bytes.length;if(total>maxBackupBytes)throw const FormatException('Restored files exceed size limit.');
-     final target=File(p.join(dir.path,'${id}_$name'));await target.writeAsBytes(bytes,flush:true);restored[id]=target.path;
-    }
-    String resolve(Object? id){final path=restored[id];if(path==null)throw const FormatException('Missing backup attachment.');return path;}
-    for(final e in tables['expenses']!){e['attachments']=jsonEncode([for(final id in jsonDecode(e['attachments'] as String) as List)resolve(id)]);}
-    for(final w in tables['wallets']!){if(w['cover']!=null)w['cover']=resolve(w['cover']);}
-    update('Restoring database…');
-    await db.transaction((tx)async{
-     for(final t in backupTables.reversed){await tx.delete(t);}
-     for(final t in backupTables){for(final row in tables[t]!){await tx.insert(t,row);}}
-     final fk=await tx.rawQuery('PRAGMA foreign_key_check');if(fk.isNotEmpty)throw const FormatException('Backup contains invalid references.');
-    });committed=true;
-    update('Restore completed: ${tables['expenses']!.length} expenses, ${tables['wallets']!.length} wallets and ${files.length} files. Return to Home to refresh.');
-   }finally{if(!committed&&await dir.exists())await dir.delete(recursive:true);}
+   final counts=await restoreExpenseBackup(widget.repo.db,text,await getApplicationDocumentsDirectory(),onProgress:update);
+   update('Restore completed: ${counts.expenses} expenses, ${counts.wallets} wallets and ${counts.files} files. Return to Home to refresh.');
+  });
+ }
+ Future<void> exportLifeHub() async {
+  final scope=await showDialog<String>(context:context,builder:(c)=>SimpleDialog(title:const Text('Choose LifeHub workspace'),children:[
+   for(final name in ['personal','work','all'])SimpleDialogOption(onPressed:()=>Navigator.pop(c,name),child:Text(name=='all'?'Both work and personal':name=='work'?'Work only':'Personal only'))]));
+  if(scope==null||!mounted)return;
+  final pass=await password(true);if(pass==null||!mounted)return;
+  await run(()async{
+   final source=await widget.repo.db.transaction((tx)async{
+    final selected=<String,List<Map<String,Object?>>>{};
+    final columns=<String,List<String>>{
+     'expenses':['owner_id','workspace','currency','amount_minor','date','category','project'],
+     'wallets':['id','name','currency','balance_minor','company_id'],
+     'budgets':['name','workspace','currency','amount_minor','start_date','end_date','project'],
+     'savings':['wallet_id','amount_minor','project'],
+     'projects':['name','company_id','lifehub_id','lifehub_title','lifehub_scope','lifehub_status'],
+     'pocket_money':['wallet_id','threshold_minor','enabled'],
+     'planned_transactions':['enabled','workspace','name','direction','currency','amount_minor','due_date','recurrence'],
+    };
+    for(final e in columns.entries){selected[e.key]=await tx.query(e.key,columns:e.value);}
+    return selected;
+   });
+   final snapshot=buildLifeHubSnapshot(source,scope,DateTime.now().toUtc().toIso8601String());
+   final bytes=await compute(encryptBackup,{'payload':jsonEncode(snapshot),'password':pass});
+   if(bytes.length>maxBackupBytes)throw const FormatException('Summary exceeds the file limit.');
+   final path=await FilePicker.platform.saveFile(dialogTitle:'Save LifeHub summary',fileName:'ExpenseHub-LifeHub-$scope.lhfinance',type:FileType.custom,allowedExtensions:['lhfinance'],bytes:bytes);
+   update(path==null?'Export cancelled.':'LifeHub financial summary exported. Import it from LifeHub.');
   });
  }
  @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Backup & restore')),body:ListView(padding:const EdgeInsets.all(20),children:[
  const Text('Full local data backup',style:TextStyle(fontSize:22,fontWeight:FontWeight.bold)),const SizedBox(height:8),
  const Text('Includes expenses, wallets and funding, companies, projects, people, vendors, reports, currencies, exchange rates, budgets, savings, profile data, automations, notification history, pocket money, planned transactions, conversation history, receipt attachments and wallet covers. Passwords, PINs, biometric settings and login tokens are not exported.'),
- const SizedBox(height:20),FilledButton.icon(onPressed:busy?null:exportData,icon:const Icon(Icons.file_upload_outlined),label:const Text('Export full backup')),OutlinedButton.icon(onPressed:busy?null:importData,icon:const Icon(Icons.file_download_outlined),label:const Text('Import full backup')),if(busy)const LinearProgressIndicator(),if(status.isNotEmpty)Padding(padding:const EdgeInsets.only(top:16),child:Text(status)),const SizedBox(height:16),const Text('Backups are password-encrypted. Restore replaces current records; keep a separate backup before importing. Maximum backup file size: 100 MB.')
+ const SizedBox(height:20),FilledButton.icon(onPressed:busy?null:exportData,icon:const Icon(Icons.file_upload_outlined),label:const Text('Export full backup')),OutlinedButton.icon(onPressed:busy?null:importData,icon:const Icon(Icons.file_download_outlined),label:const Text('Import full backup')),OutlinedButton.icon(onPressed:busy?null:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>AiReportPage(app:'ExpenseHub',details:'Include ledger descriptions, notes, people/vendor names, project and wallet labels, budget and planned transaction details.',buildReport:(full)=>expenseAiReport(widget.repo,full),buildContextSnapshot:()=>expenseAssistantSnapshot(widget.repo)))),icon:const Icon(Icons.auto_awesome_outlined),label:const Text('Export for ChatGPT / AI')),const Divider(),const Text('LifeHub integration (read-only summary)'),FilledButton.icon(onPressed:busy?null:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const LifeHubSharingPage())),icon:const Icon(Icons.sync),label:const Text('LifeHub Connect · automatic sync')),OutlinedButton.icon(onPressed:busy?null:exportLifeHub,icon:const Icon(Icons.sync_alt),label:const Text('Export LifeHub summary')),if(busy)const LinearProgressIndicator(),if(status.isNotEmpty)Padding(padding:const EdgeInsets.only(top:16),child:Text(status)),const SizedBox(height:16),const Text('Backups are password-encrypted. Restore replaces current records; keep a separate backup before importing. Maximum backup file size: 100 MB.')
  ]));
 }

@@ -1,0 +1,2 @@
+# LifeHub finance snapshot
+In ExpenseHub, Settings > Backup & restore > Export LifeHub summary. Choose personal, work or both, protect with a password and save the .lhfinance file. In LifeHub, open ExpenseHub integration and import this encrypted file. The file is equivalent to the read-only projection of an ExpenseHub full backup, but omits private receipt attachments, contact data, raw expenses, individual notes and authentication. No financial records are changed. Re-export to refresh.
