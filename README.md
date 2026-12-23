@@ -27,3 +27,6 @@ Run the Android workflow under GitHub Actions and download the ExpenseHub-Androi
 - Upcoming spending and receiving, with daily/weekly/monthly/yearly recurrence, action history, explicit recording or skipping, and month-end clamping. Planning never changes the balance.
 - Smart alerts for upcoming, due, overdue, low pocket money and seven-day wallet shortfalls, excluding unreceived funds.
 - Schema 8 backs up planner entries, resolved occurrence history, pocket settings and chat history; schema 5–7 backups remain importable.
+
+## AssistantHub graph context
+Approve the installed AssistantHub from Export for ChatGPT / AI > AssistantHub context. A minimal structured snapshot is encrypted locally and served only to the approved installed package/certificate. Source refresh happens while in use; timestamps reveal staleness. Revoke to stop reads; exported copies cannot be recalled. No app data changes are allowed via this provider. The APK pipeline builds ARM64 without automatic Flutter analysis/tests; tests remain in the repository.

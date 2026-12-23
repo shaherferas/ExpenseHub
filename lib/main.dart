@@ -1,3 +1,5 @@
+import 'assistant_context.dart';
+import 'assistant_snapshot.dart';
 import 'package:flutter/material.dart';
 import 'dart:io';
 import 'dart:async';
@@ -50,6 +52,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         final repo=widget.repo as SqliteRepository;
         try{await ProjectCatalog.sync(repo);}catch(_){}
         try{await syncExpensePeople(repo);}catch(_){}
+        await refreshAssistantContext(()=>expenseAssistantSnapshot(repo));
         if(!mounted||!foreground||!auth.signedIn||auth.locked||ModalRoute.of(context)?.isCurrent!=true)return;
         final id=await ProjectCatalog.takeProject();
         if(id==null||!mounted||auth.locked||!auth.signedIn)return;
@@ -62,7 +65,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   void checkIntelligence(){final engine=intelligence;if(engine==null||!foreground||!auth.signedIn||auth.locked)return;unawaited(()async{try{await engine.check();final count=await engine.unread();if(mounted&&count!=unreadAlerts)setState(()=>unreadAlerts=count);}catch(e){debugPrint('Intelligence check failed: $e');}}());}
   Future<void> openIntelligence({bool inbox=false})async{final engine=intelligence;if(engine==null)return;FocusManager.instance.primaryFocus?.unfocus();await Navigator.push(context,MaterialPageRoute(builder:(_)=>inbox?SmartInbox(engine):IntelligenceCenter(engine,workspace)));if(mounted)refresh();}
   Future<void> openPlanner({bool pocket=false})async{final e=intelligence;if(e==null)return;await Navigator.push(context,MaterialPageRoute(builder:(_)=>pocket?PocketMoneyPage(e):PlannerPage(e,workspace)));if(mounted)refresh();}
-  void refresh(){if(mounted)setState(()=>expenseRows=widget.repo.list(workspace));checkIntelligence();}
+  void refresh(){if(mounted)setState(()=>expenseRows=widget.repo.list(workspace));checkIntelligence();if(foreground&&auth.signedIn&&!auth.locked&&widget.repo is SqliteRepository)unawaited(refreshAssistantContext(()=>expenseAssistantSnapshot(widget.repo as SqliteRepository)));}
   Future<void> createMenu() async {
     FocusManager.instance.primaryFocus?.unfocus();
     final action=await showModalBottomSheet<String>(context:context,builder:(ctx)=>SafeArea(child:ListView(shrinkWrap:true,children:[

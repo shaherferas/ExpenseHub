@@ -1,3 +1,4 @@
+import 'assistant_context.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
@@ -5,9 +6,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 class AiReportPage extends StatefulWidget{
-  const AiReportPage({super.key,required this.app,required this.buildReport,required this.details});
+  const AiReportPage({super.key,required this.app,required this.buildReport,required this.details,required this.buildContextSnapshot});
   final String app,details;
   final Future<String> Function(bool full) buildReport;
+  final Future<String> Function() buildContextSnapshot;
   @override State<AiReportPage> createState()=>_AiReportPageState();
 }
 class _AiReportPageState extends State<AiReportPage>{
@@ -36,5 +38,6 @@ class _AiReportPageState extends State<AiReportPage>{
         const SizedBox(height:16),FilledButton.icon(onPressed:busy?null:save,icon:const Icon(Icons.file_download_outlined),label:const Text('Export Markdown report')),
         OutlinedButton.icon(onPressed:busy?null:()async{await Clipboard.setData(ClipboardData(text:prompt));if(mounted)setState(()=>status='Prompt copied. Paste it in ChatGPT with the report attached.');},icon:const Icon(Icons.copy),label:const Text('Copy suggested AI prompt')),
         if(busy)const LinearProgressIndicator(),if(status.isNotEmpty)Text(status),
+        const Divider(),AssistantContextPanel(buildSnapshot:widget.buildContextSnapshot,description:'Ledger amounts, currencies, category, dates, wallets, budget/savings and planned payment records plus linked IDs. No expense descriptions, notes, receipts or credentials.'),
       ]));
 }

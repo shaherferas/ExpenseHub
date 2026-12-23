@@ -30,6 +30,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        AssistantContext.bind(this, flutterEngine)
         HubLink.bind(this, flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "expensehub/lifehub_connect").setMethodCallHandler { call, result ->
             try {

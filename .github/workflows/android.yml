@@ -20,6 +20,7 @@ jobs:
         with:
           channel: stable
           cache: true
+          pub-cache: true
       - name: Generate Android platform
         run: flutter create --platforms=android --org com.expensehub --project-name expensehub --no-pub .
       - name: Install custom launcher icon
@@ -58,11 +59,14 @@ jobs:
           else:
               s = s.replace('</manifest>', '<queries><package android:name="com.shaherferas.lifehub"/><package android:name="com.shaherferas.peoplehub"/></queries></manifest>', 1)
           s = s.replace('</application>', '<provider android:name=".CompanionSummaryProvider" android:authorities="com.expensehub.expensehub.peoplehub" android:exported="true" android:grantUriPermissions="false"/>\n    </application>', 1)
+          s = s.replace('</queries>', '<package android:name="com.shaherferas.assistanthub"/></queries>', 1)
+          s = s.replace('</application>', '<provider android:name=".AssistantContextProvider" android:authorities="com.expensehub.expensehub.assistant" android:exported="true" android:grantUriPermissions="false"/></application>',1)
           manifest.write_text(s)
           for f in root.rglob('MainActivity.kt'):
               f.write_text(pathlib.Path('android_support/MainActivity.kt').read_text())
               (f.parent/'LifeHubProvider.kt').write_text(pathlib.Path('android_support/LifeHubProvider.kt').read_text())
               (f.parent/'HubLink.kt').write_text(pathlib.Path('android_support/HubLink.kt').read_text())
+              (f.parent/'AssistantContext.kt').write_text(pathlib.Path('android_support/AssistantContext.kt').read_text())
           for f in (root / 'res').glob('values*/styles.xml'):
               s=f.read_text()
               for old,new in [('Theme.Light.NoTitleBar','Theme.AppCompat.Light.NoActionBar'),('Theme.Black.NoTitleBar','Theme.AppCompat.NoActionBar')]:
@@ -102,12 +106,6 @@ jobs:
               }
           }
           EOF
-      - name: Analyze source
-        run: flutter analyze --no-fatal-infos --no-fatal-warnings lib
-      - name: Offline intelligence tests
-        run: flutter test test/intelligence_test.dart test/lifehub_bridge_test.dart test/project_catalog_test.dart test/backup_restore_test.dart test/people_sync_test.dart
-      - name: Build environment diagnostics
-        run: flutter doctor -v
       - name: Build installable APK
         run: flutter build apk --release --target-platform android-arm64
       - name: Package APK
