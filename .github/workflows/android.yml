@@ -107,7 +107,7 @@ jobs:
           }
           EOF
       - name: Verify dashboard and form spacing (Flutter tests)
-        run: flutter test --no-pub test/ivy_form_spacing_test.dart test/home_dashboard_test.dart
+        run: flutter test --no-pub test/ivy_form_spacing_test.dart test/home_dashboard_test.dart test/lifehub_schedule_test.dart
       - name: Build installable APK
         run: flutter build apk --release --target-platform android-arm64
       - name: Package APK

@@ -1,3 +1,4 @@
+import 'lifehub_schedule.dart';
 import 'package:flutter/material.dart';
 import 'ivy_theme.dart';
 import 'package:sqflite/sqflite.dart';
@@ -8,15 +9,15 @@ import 'planner.dart';
 import 'wallet_adjustments.dart';
 
 class DailyPlanner extends StatefulWidget{
- final IntelligenceEngine engine;final String workspace;final String? initialCurrency;
- const DailyPlanner(this.engine,this.workspace,{super.key,this.initialCurrency});
+ final IntelligenceEngine engine;final String workspace;final String? initialCurrency;final DateTime? initialDay;final String? focusedId;
+ const DailyPlanner(this.engine,this.workspace,{super.key,this.initialCurrency,this.initialDay,this.focusedId});
  @override State<DailyPlanner> createState()=>_DailyPlannerState();
 }
-class _DailyPlannerState extends State<DailyPlanner>{
- DateTime date=calendarDay(DateTime.now());late String workspace=widget.workspace=='all'?'personal':widget.workspace;
- late String? currency=widget.initialCurrency;bool busy=false;
- late Future<({List<String> currencies,List<Map<String,Object?>> actual,List<Map<String,Object?>> planned,int? limit})> data=load();
- Future<({List<String> currencies,List<Map<String,Object?>> actual,List<Map<String,Object?>> planned,int? limit})> load()async{
+class _DailyPlannerState extends State<DailyPlanner> with WidgetsBindingObserver{
+ late DateTime date=calendarDay(widget.initialDay??DateTime.now());late String workspace=widget.workspace=='all'?'personal':widget.workspace;
+ late String? currency=widget.initialCurrency;late String? focusedId=widget.focusedId;bool busy=false;
+ late Future<({List<String> currencies,List<Map<String,Object?>> actual,List<Map<String,Object?>> planned,int? limit,Set<String> links})> data=load();
+ Future<({List<String> currencies,List<Map<String,Object?>> actual,List<Map<String,Object?>> planned,int? limit,Set<String> links})> load()async{
    final db=widget.engine.db,day=planDate(date),ws=workspace;
    final currencies=(await db.query('currencies',orderBy:'code')).map((x)=>x['code'] as String).toList();
    final pref=await widget.engine.preference('default_currency')??'USD';
@@ -26,8 +27,13 @@ class _DailyPlannerState extends State<DailyPlanner>{
    final actual=await db.query('expenses',where:"owner_id='local' AND workspace=? AND date=? AND currency=?",whereArgs:[ws,day,c],orderBy:'updated_at DESC');
    final planned=await db.rawQuery('SELECT p.*,w.name AS wallet_name,w.balance_minor FROM planned_transactions p LEFT JOIN wallets w ON w.id=p.wallet_id WHERE p.workspace=? AND p.currency=? AND p.enabled=1 AND p.due_date<=? ORDER BY p.due_date,p.id',[ws,c,day]);
    final limits=await db.query('daily_limits',where:'workspace=? AND currency=? AND day=?',whereArgs:[ws,c,day]);
-   return (currencies:currencies,actual:actual,planned:planned,limit:limits.isEmpty?null:limits.first['amount_minor'] as int);
+   return (currencies:currencies,actual:actual,planned:planned,limit:limits.isEmpty?null:limits.first['amount_minor'] as int,links:await LifeHubSchedule.linked(widget.engine.repo));
  }
+ @override void initState(){super.initState();WidgetsBinding.instance.addObserver(this);}
+ @override void dispose(){WidgetsBinding.instance.removeObserver(this);super.dispose();}
+ @override void didChangeAppLifecycleState(AppLifecycleState state){if(state==AppLifecycleState.resumed){refresh();takeReturn();}}
+ Future<void> takeReturn()async{if(!mounted||ModalRoute.of(context)?.isCurrent!=true||!auth.signedIn||auth.locked)return;try{final ref=await LifeHubSchedule.incoming(widget.engine.repo);if(ref==null||!mounted)return;final d=DateTime.tryParse(ref['day'] as String);if(d==null)return;setState((){date=d;workspace=ref['scope'] as String;currency=ref['currency'] as String?;focusedId=ref['id'].toString();data=load();});}catch(_){}}
+ Future<void> link(Map<String,Object?> row,{bool actual=false})async{if(busy||!auth.signedIn||auth.locked)return;await openExpenseSchedule(context,widget.engine.repo,row,actual:actual);refresh();}
  void refresh(){if(mounted)setState(()=>data=load());}
  Future<void> limit(int? old)async{
    final day=planDate(date),ws=workspace,c=currency;
@@ -72,14 +78,14 @@ class _DailyPlannerState extends State<DailyPlanner>{
     ]))),
     const SizedBox(height:14),Text('Recorded expenses',style:Theme.of(context).textTheme.titleLarge),
     if(d.actual.isEmpty)const Padding(padding:EdgeInsets.symmetric(vertical:12),child:Text('No recorded expenses on this day.')),
-    for(final e in d.actual)ListTile(leading:const Icon(Icons.check_circle_outline),title:Text('${e['description']}'),subtitle:Text('${e['category']}'),trailing:Text(minorText(e['amount_minor'] as int))),
+    for(final e in d.actual)ListTile(selected:focusedId==e['id'].toString(),leading:const Icon(Icons.check_circle_outline),title:Text('${e['description']}'),subtitle:Text('${e['category']} · ${minorText(e['amount_minor'] as int)}'),trailing:IconButton(tooltip:d.links.contains(LifeHubSchedule.key(e,actual:true))?'Open LifeHub link':'Link to LifeHub',icon:Icon(d.links.contains(LifeHubSchedule.key(e,actual:true))?Icons.link:Icons.add_link),onPressed:busy?null:()=>link(e,actual:true))),
     const Divider(),Text('Due on this date',style:Theme.of(context).textTheme.titleLarge),
     if(due.isEmpty)const Text('No current occurrences due.'),
-    for(final p in due)planCard(p,day.compareTo(today)<=0),
-    if(overdue.isNotEmpty)...[const Divider(),Text('Earlier unresolved occurrences',style:Theme.of(context).textTheme.titleLarge),for(final p in overdue)planCard(p,(p['due_date'] as String).compareTo(today)<=0)],
+    for(final p in due)planCard(p,day.compareTo(today)<=0,d.links),
+    if(overdue.isNotEmpty)...[const Divider(),Text('Earlier unresolved occurrences',style:Theme.of(context).textTheme.titleLarge),for(final p in overdue)planCard(p,(p['due_date'] as String).compareTo(today)<=0,d.links)],
     const Padding(padding:EdgeInsets.symmetric(vertical:8),child:Text('Only the next unresolved occurrence of each recurring plan is shown. Record or skip it to advance the series.'))
    ]);
   }));
  }
- Widget planCard(Map<String,Object?> p,bool canRecord)=>Card(child:ListTile(leading:Icon(p['direction']=='receive'?Icons.arrow_downward:Icons.schedule),title:Text('${p['name']}'),subtitle:Text("${p['due_date']} · ${p['wallet_name']??'Wallet unavailable'} · ${p['currency']} ${minorText(p['amount_minor'] as int)}"),trailing:PopupMenuButton<String>(onSelected:(v){if(v=='edit'){edit(p);}else{resolve(p,v=='record');}},itemBuilder:(_)=>[const PopupMenuItem(value:'edit',child:Text('Edit / reschedule')),if(canRecord)...[PopupMenuItem(value:'record',enabled:!busy,child:const Text('Record now')),PopupMenuItem(value:'skip',enabled:!busy,child:const Text('Skip'))]])));
+ Widget planCard(Map<String,Object?> p,bool canRecord,Set<String> links)=>Card(child:ListTile(selected:focusedId==p['id'].toString(),leading:Icon(links.contains(LifeHubSchedule.key(p))?Icons.link:p['direction']=='receive'?Icons.arrow_downward:Icons.schedule),title:Text('${p['name']}'),subtitle:Text("${p['due_date']} · ${p['wallet_name']??'Wallet unavailable'} · ${p['currency']} ${minorText(p['amount_minor'] as int)}${links.contains(LifeHubSchedule.key(p))?' · LifeHub linked':''}"),trailing:PopupMenuButton<String>(onSelected:(v){if(v=='edit'){edit(p);}else if(v=='lifehub'){link(p);}else{resolve(p,v=='record');}},itemBuilder:(_)=>[const PopupMenuItem(value:'edit',child:Text('Edit / reschedule')),PopupMenuItem(value:'lifehub',enabled:!busy,child:Text(links.contains(LifeHubSchedule.key(p))?'Open LifeHub link':'Link to LifeHub')),if(canRecord)...[PopupMenuItem(value:'record',enabled:!busy,child:const Text('Record now')),PopupMenuItem(value:'skip',enabled:!busy,child:const Text('Skip'))]])));
 }

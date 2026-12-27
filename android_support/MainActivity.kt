@@ -84,6 +84,39 @@ class MainActivity : FlutterFragmentActivity() {
                 else -> result.notImplemented()
             }
         }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger,"expensehub/lifehub_schedule").setMethodCallHandler { call,result ->
+            when(call.method){
+                "open" -> try {
+                    val token=call.argument<String>("token") ?: ""
+                    val scope=call.argument<String>("scope")
+                    val status=LifeHubSharing.status(this)
+                    require(status["enabled"]==true && (status["scope"]=="all" || status["scope"]==scope))
+                    require(token.matches(Regex("^[0-9a-f-]{36}$")))
+                    val launch=packageManager.getLaunchIntentForPackage(LifeHubSharing.companion) ?: error("No LifeHub")
+                    launch.putExtra("expenseScheduleToken",token)
+                    startActivity(launch);result.success(true)
+                }catch(_:Exception){result.success(false)}
+                "takeExpenseSchedule" -> {
+                    val token=intent?.getStringExtra("expenseScheduleReturn")
+                    intent?.removeExtra("expenseScheduleReturn")
+                    result.success(token?.takeIf{it.matches(Regex("^[0-9a-f-]{36}$"))})
+                }
+                "links" -> Thread {
+                    try {
+                        require(LifeHubSharing.status(this)["enabled"]==true)
+                        val uri=Uri.parse("content://com.shaherferas.lifehub.projects/expense-schedule/v1")
+                        require(packageManager.resolveContentProvider(uri.authority!!,0)?.packageName==LifeHubSharing.companion)
+                        val raw=contentResolver.openInputStream(uri)?.use { input ->
+                            val out=ByteArrayOutputStream();val buf=ByteArray(8192)
+                            while(true){val n=input.read(buf);if(n<0)break;require(out.size()+n<=1024*1024);out.write(buf,0,n)}
+                            String(out.toByteArray(),Charsets.UTF_8)
+                        }
+                        runOnUiThread{result.success(raw)}
+                    }catch(_:Exception){runOnUiThread{result.success(null)}}
+                }.start()
+                else -> result.notImplemented()
+            }
+        }
         alertsChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channel)
         alertsChannel!!.setMethodCallHandler { call, result ->
             try {
