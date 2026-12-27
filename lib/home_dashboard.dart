@@ -232,6 +232,7 @@ class HomeDashboardOverview extends StatelessWidget {
               child:Container(padding:const EdgeInsets.symmetric(horizontal:10,vertical:7),
                 decoration:BoxDecoration(color:Colors.white.withOpacity(.14),borderRadius:BorderRadius.circular(14)),
                 child:Row(mainAxisSize:MainAxisSize.min,children:[Text(currency,style:const TextStyle(color:ink,fontSize:12,fontWeight:FontWeight.bold)),const Icon(Icons.keyboard_arrow_down,color:ink,size:16)])),
+            ),
           ]),
           const SizedBox(height:9),
           if(balances.containsKey(currency))
