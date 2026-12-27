@@ -7,6 +7,7 @@ import 'package:cryptography/cryptography.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'ivy_theme.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'store.dart';
@@ -42,10 +43,10 @@ class _BackupPageState extends State<BackupPage>{
  void update(String s){if(mounted)setState(()=>status=s);}
  Future<String?> password(bool exporting) async {
   String first='',second='';String? error;
-  return showDialog<String>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,local)=>AlertDialog(title:Text(exporting?'Protect your backup':'Unlock backup'),content:Column(mainAxisSize:MainAxisSize.min,children:[
+  return showDialog<String>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,local)=>AlertDialog(scrollable:true,title:Text(exporting?'Protect your backup':'Unlock backup'),content:Column(mainAxisSize:MainAxisSize.min,children:[
    const Text('This is a separate backup password. Keep it safe; it cannot be recovered.'),
-   TextField(onTapOutside:(_)=>FocusManager.instance.primaryFocus?.unfocus(),obscureText:true,onChanged:(v)=>first=v,decoration:const InputDecoration(labelText:'Backup password')),
-   if(exporting)TextField(onTapOutside:(_)=>FocusManager.instance.primaryFocus?.unfocus(),obscureText:true,onChanged:(v)=>second=v,decoration:const InputDecoration(labelText:'Confirm password')),
+   IvyField(TextField(onTapOutside:(_)=>FocusManager.instance.primaryFocus?.unfocus(),obscureText:true,onChanged:(v)=>first=v,decoration:const InputDecoration(labelText:'Backup password'))),
+   if(exporting)IvyField(TextField(onTapOutside:(_)=>FocusManager.instance.primaryFocus?.unfocus(),obscureText:true,onChanged:(v)=>second=v,decoration:const InputDecoration(labelText:'Confirm password'))),
    if(error!=null)Text(error!,style:TextStyle(color:Theme.of(ctx).colorScheme.error))
   ]),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),FilledButton(onPressed:(){if(first.isEmpty||(exporting&&(first.length<8||first!=second))){local(()=>error='Use at least 8 characters and matching passwords.');return;}Navigator.pop(ctx,first);},child:const Text('Continue'))])));
  }

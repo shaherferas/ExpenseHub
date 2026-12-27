@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'ivy_theme.dart';
 import 'store.dart';
 import 'wallet_adjustments.dart';
 
@@ -38,12 +39,12 @@ Future<ExpenseFilter?> pickExpenseFilter(BuildContext context,SqliteRepository r
        Text(e.value,style:Theme.of(c).textTheme.titleSmall),const SizedBox(height:8),
        Wrap(spacing:7,runSpacing:4,children:[for(final choice in ({for(final row in data)if(row[e.key]!=null&&row[e.key].toString().isNotEmpty)row[e.key].toString():row[labels[e.key]??e.key]?.toString()??row[e.key].toString()}).entries)FilterChip(label:Text(choice.value),selected:values[e.key]?.contains(choice.key)??false,onSelected:(yes)=>set((){final selected=values.putIfAbsent(e.key,()=>{});if(yes){selected.add(choice.key);}else{selected.remove(choice.key);}}))]),const SizedBox(height:14),
      ],
-     TextFormField(initialValue:keywords,onChanged:(v)=>keywords=v,decoration:const InputDecoration(labelText:'Include words')),const SizedBox(height:8),
-     TextFormField(initialValue:exclude,onChanged:(v)=>exclude=v,decoration:const InputDecoration(labelText:'Exclude words')),const SizedBox(height:8),
-     DropdownButtonFormField<String>(value:attachment,decoration:const InputDecoration(labelText:'Receipt attachment'),items:[for(final x in ['Any','With receipt','Without receipt'])DropdownMenuItem(value:x,child:Text(x))],onChanged:(x)=>set(()=>attachment=x!)),
+     IvyField(TextFormField(initialValue:keywords,onChanged:(v)=>keywords=v,decoration:const InputDecoration(labelText:'Include words'))),const SizedBox(height:8),
+     IvyField(TextFormField(initialValue:exclude,onChanged:(v)=>exclude=v,decoration:const InputDecoration(labelText:'Exclude words'))),const SizedBox(height:8),
+     IvyField(DropdownButtonFormField<String>(isExpanded:true,value:attachment,decoration:const InputDecoration(labelText:'Receipt attachment'),items:[for(final x in ['Any','With receipt','Without receipt'])DropdownMenuItem(value:x,child:Text(x))],onChanged:(x)=>set(()=>attachment=x!))),
      const SizedBox(height:12),const Text('Amount range · select exactly one original currency'),
-     TextFormField(initialValue:minimum,onChanged:(v)=>set(()=>minimum=v),keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(labelText:'Minimum')),
-     const SizedBox(height:8),TextFormField(initialValue:maximum,onChanged:(v)=>set(()=>maximum=v),keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(labelText:'Maximum')),
+     IvyField(TextFormField(initialValue:minimum,onChanged:(v)=>set(()=>minimum=v),keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(labelText:'Minimum'))),
+     const SizedBox(height:8),IvyField(TextFormField(initialValue:maximum,onChanged:(v)=>set(()=>maximum=v),keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(labelText:'Maximum'))),
    ])),
    Padding(padding:const EdgeInsets.all(16),child:SizedBox(width:double.infinity,child:FilledButton(onPressed:rangeOK?()=>Navigator.pop(c,ExpenseFilter(values:values,keywords:keywords.trim(),exclude:exclude.trim(),attachment:attachment,minimum:minimum,maximum:maximum)):null,child:const Text('Apply filters'))))
   ])));

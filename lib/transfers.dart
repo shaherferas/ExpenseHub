@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'ivy_theme.dart';
 import 'store.dart';
 
 String transferMoney(Object? minor)=>((minor as num? ?? 0)/100).toStringAsFixed(2);
@@ -20,13 +21,13 @@ class _TransferPageState extends State<TransferPage>{
   String debit=row==null?'':transferMoney(row['debit_minor']),credit=row==null?'':transferMoney(row['credit_minor']),notes=row?['notes'] as String? ?? '',date=row?['date'] as String? ?? DateTime.now().toIso8601String().substring(0,10);
   String ccy(int id)=>wallets.firstWhere((w)=>w['id']==id)['currency'] as String;
   final ok=await showDialog<bool>(context:context,builder:(c)=>StatefulBuilder(builder:(c,local)=>AlertDialog(title:Text(row==null?'New wallet transfer':'Edit transfer'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
-    DropdownButtonFormField<int>(value:from,isExpanded:true,decoration:const InputDecoration(labelText:'From wallet'),items:[for(final w in wallets)DropdownMenuItem(value:w['id'] as int,child:Text('${w['name']} · ${w['currency']}'))],onChanged:(v){if(v!=null)local(()=>from=v);}),
-    DropdownButtonFormField<int>(value:to,isExpanded:true,decoration:const InputDecoration(labelText:'To wallet'),items:[for(final w in wallets)DropdownMenuItem(value:w['id'] as int,child:Text('${w['name']} · ${w['currency']}'))],onChanged:(v){if(v!=null)local(()=>to=v);}),
-    TextFormField(initialValue:debit,onChanged:(v)=>debit=v,keyboardType:const TextInputType.numberWithOptions(decimal:true),textInputAction:TextInputAction.done,onEditingComplete:()=>FocusManager.instance.primaryFocus?.unfocus(),decoration:InputDecoration(labelText:'Sent (${ccy(from)})')),
-    if(ccy(from)!=ccy(to))TextFormField(initialValue:credit,onChanged:(v)=>credit=v,keyboardType:const TextInputType.numberWithOptions(decimal:true),textInputAction:TextInputAction.done,onEditingComplete:()=>FocusManager.instance.primaryFocus?.unfocus(),decoration:InputDecoration(labelText:'Received (${ccy(to)})')),
+    IvyField(DropdownButtonFormField<int>(value:from,isExpanded:true,decoration:const InputDecoration(labelText:'From wallet'),items:[for(final w in wallets)DropdownMenuItem(value:w['id'] as int,child:Text('${w['name']} · ${w['currency']}'))],onChanged:(v){if(v!=null)local(()=>from=v);})),
+    IvyField(DropdownButtonFormField<int>(value:to,isExpanded:true,decoration:const InputDecoration(labelText:'To wallet'),items:[for(final w in wallets)DropdownMenuItem(value:w['id'] as int,child:Text('${w['name']} · ${w['currency']}'))],onChanged:(v){if(v!=null)local(()=>to=v);})),
+    IvyField(TextFormField(initialValue:debit,onChanged:(v)=>debit=v,keyboardType:const TextInputType.numberWithOptions(decimal:true),textInputAction:TextInputAction.done,onEditingComplete:()=>FocusManager.instance.primaryFocus?.unfocus(),decoration:InputDecoration(labelText:'Sent (${ccy(from)})'))),
+    if(ccy(from)!=ccy(to))IvyField(TextFormField(initialValue:credit,onChanged:(v)=>credit=v,keyboardType:const TextInputType.numberWithOptions(decimal:true),textInputAction:TextInputAction.done,onEditingComplete:()=>FocusManager.instance.primaryFocus?.unfocus(),decoration:InputDecoration(labelText:'Received (${ccy(to)})'))),
     if(ccy(from)!=ccy(to))const Text('Enter the actual received amount using the exchange rate agreed for this transfer.'),
     ListTile(title:Text('Date: $date'),trailing:const Icon(Icons.calendar_today),onTap:()async{final d=await showDatePicker(context:c,initialDate:DateTime.parse(date),firstDate:DateTime(2000),lastDate:DateTime(2100));if(d!=null&&c.mounted)local(()=>date=d.toIso8601String().substring(0,10));}),
-    TextFormField(initialValue:notes,onChanged:(v)=>notes=v,textInputAction:TextInputAction.done,onEditingComplete:()=>FocusManager.instance.primaryFocus?.unfocus(),decoration:const InputDecoration(labelText:'Notes (optional)')),
+    IvyField(TextFormField(initialValue:notes,onChanged:(v)=>notes=v,textInputAction:TextInputAction.done,onEditingComplete:()=>FocusManager.instance.primaryFocus?.unfocus(),decoration:const InputDecoration(labelText:'Notes (optional)'))),
     const Text('A transfer moves money between wallets. It is not an expense.')
    ])),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Save'))])));
    if(ok!=true||!mounted)return;final d=minor(debit),a=ccy(from)==ccy(to)?d:minor(credit);

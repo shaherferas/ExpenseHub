@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'ivy_theme.dart';
 import 'package:sqflite/sqflite.dart';
 import 'auth.dart';
 import 'intelligence_engine.dart';
@@ -32,7 +33,7 @@ class _DailyPlannerState extends State<DailyPlanner>{
    final day=planDate(date),ws=workspace,c=currency;
    if(c==null)return;
    String value=old==null?'':minorText(old);
-   final result=await showDialog<String>(context:context,builder:(c)=>StatefulBuilder(builder:(c,set)=>AlertDialog(title:Text('Daily allowance · ${currency!}'),content:TextFormField(initialValue:value,onChanged:(v)=>set(()=>value=v),keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(labelText:'Amount (empty = no limit)')),actions:[TextButton(onPressed:()=>Navigator.pop(c),child:const Text('Cancel')),FilledButton(onPressed:value.trim().isEmpty||(signedMinor(value)??-1)>=0?()=>Navigator.pop(c,value):null,child:const Text('Save'))])));
+   final result=await showDialog<String>(context:context,builder:(c)=>StatefulBuilder(builder:(c,set)=>AlertDialog(scrollable:true,title:Text('Daily allowance · ${currency!}'),content:IvyField(TextFormField(initialValue:value,onChanged:(v)=>set(()=>value=v),keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(labelText:'Amount (empty = no limit)'))),actions:[TextButton(onPressed:()=>Navigator.pop(c),child:const Text('Cancel')),FilledButton(onPressed:value.trim().isEmpty||(signedMinor(value)??-1)>=0?()=>Navigator.pop(c,value):null,child:const Text('Save'))])));
    if(result==null||!mounted||!auth.signedIn||auth.locked)return;
    final db=widget.engine.db;
    try{if(result.trim().isEmpty){await db.delete('daily_limits',where:'workspace=? AND currency=? AND day=?',whereArgs:[ws,c,day]);}
@@ -61,7 +62,7 @@ class _DailyPlannerState extends State<DailyPlanner>{
     SegmentedButton<String>(segments:const [ButtonSegment(value:'personal',label:Text('Personal')),ButtonSegment(value:'work',label:Text('Work'))],selected:{workspace},onSelectionChanged:(v){setState(()=>workspace=v.first);refresh();}),
     const SizedBox(height:12),Row(children:[IconButton(onPressed:busy?null:(){date=addCalendarDays(date,-7);refresh();},icon:const Icon(Icons.chevron_left)),Expanded(child:TextButton.icon(onPressed:()async{final pick=await showDatePicker(context:context,initialDate:date,firstDate:DateTime(2000),lastDate:DateTime(2100));if(pick!=null&&mounted){date=pick;refresh();}},icon:const Icon(Icons.calendar_month),label:Text(day))),IconButton(onPressed:busy?null:(){date=addCalendarDays(date,7);refresh();},icon:const Icon(Icons.chevron_right))]),
     Row(children:[for(int i=0;i<7;i++)Expanded(child:Padding(padding:const EdgeInsets.symmetric(horizontal:2),child:InkWell(borderRadius:BorderRadius.circular(14),onTap:(){date=addCalendarDays(monday,i);refresh();},child:Container(padding:const EdgeInsets.symmetric(vertical:11),decoration:BoxDecoration(color:planDate(addCalendarDays(monday,i))==day?cs.primary:cs.surface,borderRadius:BorderRadius.circular(14)),child:Column(children:[Text(['M','T','W','T','F','S','S'][i],style:TextStyle(color:planDate(addCalendarDays(monday,i))==day?cs.onPrimary:cs.onSurface)),Text('${addCalendarDays(monday,i).day}',style:TextStyle(fontWeight:FontWeight.bold,color:planDate(addCalendarDays(monday,i))==day?cs.onPrimary:cs.onSurface))])))))]),
-    const SizedBox(height:16),DropdownButtonFormField<String>(value:c,decoration:const InputDecoration(labelText:'Currency'),items:[for(final item in d.currencies)DropdownMenuItem(value:item,child:Text(item))],onChanged:(v){currency=v;refresh();}),
+    const SizedBox(height:16),IvyField(DropdownButtonFormField<String>(isExpanded:true,value:c,decoration:const InputDecoration(labelText:'Currency'),items:[for(final item in d.currencies)DropdownMenuItem(value:item,child:Text(item))],onChanged:(v){currency=v;refresh();})),
     const SizedBox(height:12),Card(child:Padding(padding:const EdgeInsets.all(20),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
       Text(d.limit==null?'Recorded spending':'Remaining after today’s plans',style:Theme.of(context).textTheme.titleSmall),
       Text('$c ${minorText(d.limit==null?spent:d.limit!-spent-pending)}',style:Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight:FontWeight.bold,color:d.limit!=null&&spent+pending>d.limit!?cs.error:cs.secondary)),

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'ivy_theme.dart';
 import 'store.dart';
 import 'auth.dart';
 
@@ -17,9 +18,9 @@ Future<void> showRebalance(BuildContext context,SqliteRepository repo,Map<String
     content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
       Text('Recorded balance: $currency ${minorText(before)}'),
       const SizedBox(height:16),
-      TextFormField(initialValue:value,keyboardType:const TextInputType.numberWithOptions(signed:true,decimal:true),onChanged:(v)=>set(()=>value=v),decoration:const InputDecoration(labelText:'Actual balance')),
+      IvyField(TextFormField(initialValue:value,keyboardType:const TextInputType.numberWithOptions(signed:true,decimal:true),onChanged:(v)=>set(()=>value=v),decoration:const InputDecoration(labelText:'Actual balance'))),
       const SizedBox(height:12),
-      TextFormField(onChanged:(v)=>note=v,decoration:const InputDecoration(labelText:'Reason / note (optional)')),
+      IvyField(TextFormField(onChanged:(v)=>note=v,decoration:const InputDecoration(labelText:'Reason / note (optional)'))),
       const SizedBox(height:16),
       Text(signedMinor(value)==null?'Enter a signed amount with up to two decimals.':'Adjustment: $currency ${minorText(signedMinor(value)!-before)}',style:Theme.of(c).textTheme.titleMedium),
       const Text('This corrects the balance without recording income or an expense. A reversible history entry will be saved.')
