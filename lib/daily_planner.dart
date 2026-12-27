@@ -1,0 +1,84 @@
+import 'package:flutter/material.dart';
+import 'package:sqflite/sqflite.dart';
+import 'auth.dart';
+import 'intelligence_engine.dart';
+import 'planner_service.dart';
+import 'planner.dart';
+import 'wallet_adjustments.dart';
+
+class DailyPlanner extends StatefulWidget{
+ final IntelligenceEngine engine;final String workspace;
+ const DailyPlanner(this.engine,this.workspace,{super.key});
+ @override State<DailyPlanner> createState()=>_DailyPlannerState();
+}
+class _DailyPlannerState extends State<DailyPlanner>{
+ DateTime date=calendarDay(DateTime.now());late String workspace=widget.workspace=='all'?'personal':widget.workspace;
+ String? currency;bool busy=false;
+ late Future<({List<String> currencies,List<Map<String,Object?>> actual,List<Map<String,Object?>> planned,int? limit})> data=load();
+ Future<({List<String> currencies,List<Map<String,Object?>> actual,List<Map<String,Object?>> planned,int? limit})> load()async{
+   final db=widget.engine.db,day=planDate(date),ws=workspace;
+   final currencies=(await db.query('currencies',orderBy:'code')).map((x)=>x['code'] as String).toList();
+   final pref=await widget.engine.preference('default_currency')??'USD';
+   if(currencies.isEmpty)currencies.add('USD');
+   final c=currency!=null&&currencies.contains(currency)?currency!:currencies.contains(pref)?pref:currencies.first;
+   currency=c;
+   final actual=await db.query('expenses',where:"owner_id='local' AND workspace=? AND date=? AND currency=?",whereArgs:[ws,day,c],orderBy:'updated_at DESC');
+   final planned=await db.rawQuery('SELECT p.*,w.name AS wallet_name,w.balance_minor FROM planned_transactions p LEFT JOIN wallets w ON w.id=p.wallet_id WHERE p.workspace=? AND p.currency=? AND p.enabled=1 AND p.due_date<=? ORDER BY p.due_date,p.id',[ws,c,day]);
+   final limits=await db.query('daily_limits',where:'workspace=? AND currency=? AND day=?',whereArgs:[ws,c,day]);
+   return (currencies:currencies,actual:actual,planned:planned,limit:limits.isEmpty?null:limits.first['amount_minor'] as int);
+ }
+ void refresh(){if(mounted)setState(()=>data=load());}
+ Future<void> limit(int? old)async{
+   final day=planDate(date),ws=workspace,c=currency;
+   if(c==null)return;
+   String value=old==null?'':minorText(old);
+   final result=await showDialog<String>(context:context,builder:(c)=>StatefulBuilder(builder:(c,set)=>AlertDialog(title:Text('Daily allowance · ${currency!}'),content:TextFormField(initialValue:value,onChanged:(v)=>set(()=>value=v),keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(labelText:'Amount (empty = no limit)')),actions:[TextButton(onPressed:()=>Navigator.pop(c),child:const Text('Cancel')),FilledButton(onPressed:value.trim().isEmpty||(signedMinor(value)??-1)>=0?()=>Navigator.pop(c,value):null,child:const Text('Save'))])));
+   if(result==null||!mounted||!auth.signedIn||auth.locked)return;
+   final db=widget.engine.db;
+   try{if(result.trim().isEmpty){await db.delete('daily_limits',where:'workspace=? AND currency=? AND day=?',whereArgs:[ws,c,day]);}
+   else{await db.insert('daily_limits',{'workspace':ws,'currency':c,'day':day,'amount_minor':signedMinor(result)!},conflictAlgorithm:ConflictAlgorithm.replace);}refresh();}
+   catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));}
+ }
+ Future<void> edit([Map<String,Object?>? p])async{
+   await Navigator.push(context,MaterialPageRoute(builder:(_)=>PlanEditor(widget.engine,workspace,row:p,draft:{'date':planDate(date)})));refresh();
+ }
+ Future<void> resolve(Map<String,Object?> p,bool record)async{
+   if(busy)return;
+   final ok=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:Text(record?'Record actual transaction?':'Skip occurrence?'),content:Text(record?"${p['name']}: ${p['currency']} ${minorText(p['amount_minor'] as int)} will be recorded today and the wallet will change. Only confirm after the actual payment or receipt.":'No wallet change will be made.'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:Text(record?'Record now':'Skip'))]));
+   if(ok!=true||!mounted||!auth.signedIn||auth.locked)return;
+   setState(()=>busy=true);try{await PlannerService(widget.engine.repo).resolve(p['id'] as int,p['due_date'] as String,record:record);await widget.engine.check();}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));}finally{if(mounted)setState((){busy=false;data=load();});}
+ }
+ @override Widget build(BuildContext context){
+  final cs=Theme.of(context).colorScheme,day=planDate(date),today=planDate(DateTime.now());
+  final monday=addCalendarDays(date,1-date.weekday);
+  return Scaffold(appBar:AppBar(title:const Text('Daily planner'),actions:[IconButton(tooltip:'Recurring plans',icon:const Icon(Icons.event_repeat),onPressed:()async{await Navigator.push(context,MaterialPageRoute(builder:(_)=>PlannerPage(widget.engine,workspace)));refresh();})]),floatingActionButton:FloatingActionButton.extended(onPressed:busy?null:()=>edit(),icon:const Icon(Icons.add),label:const Text('Plan expense')),body:FutureBuilder(future:data,builder:(context,s){
+   if(s.hasError)return Center(child:Text('${s.error}'));if(!s.hasData)return const Center(child:CircularProgressIndicator());
+   final d=s.data!,c=currency!,spent=d.actual.fold<int>(0,(v,r)=>v+(r['amount_minor'] as int));
+   final due=d.planned.where((p)=>p['due_date']==day).toList(),overdue=d.planned.where((p)=>(p['due_date'] as String).compareTo(day)<0).toList();
+   final pending=due.where((p)=>p['direction']=='spend').fold<int>(0,(v,r)=>v+(r['amount_minor'] as int));
+   final receive=due.where((p)=>p['direction']=='receive').fold<int>(0,(v,r)=>v+(r['amount_minor'] as int));
+   return ListView(padding:const EdgeInsets.fromLTRB(18,12,18,100),children:[
+    SegmentedButton<String>(segments:const [ButtonSegment(value:'personal',label:Text('Personal')),ButtonSegment(value:'work',label:Text('Work'))],selected:{workspace},onSelectionChanged:(v){setState(()=>workspace=v.first);refresh();}),
+    const SizedBox(height:12),Row(children:[IconButton(onPressed:busy?null:(){date=addCalendarDays(date,-7);refresh();},icon:const Icon(Icons.chevron_left)),Expanded(child:TextButton.icon(onPressed:()async{final pick=await showDatePicker(context:context,initialDate:date,firstDate:DateTime(2000),lastDate:DateTime(2100));if(pick!=null&&mounted){date=pick;refresh();}},icon:const Icon(Icons.calendar_month),label:Text(day))),IconButton(onPressed:busy?null:(){date=addCalendarDays(date,7);refresh();},icon:const Icon(Icons.chevron_right))]),
+    Row(children:[for(int i=0;i<7;i++)Expanded(child:Padding(padding:const EdgeInsets.symmetric(horizontal:2),child:InkWell(borderRadius:BorderRadius.circular(14),onTap:(){date=addCalendarDays(monday,i);refresh();},child:Container(padding:const EdgeInsets.symmetric(vertical:11),decoration:BoxDecoration(color:planDate(addCalendarDays(monday,i))==day?cs.primary:cs.surface,borderRadius:BorderRadius.circular(14)),child:Column(children:[Text(['M','T','W','T','F','S','S'][i],style:TextStyle(color:planDate(addCalendarDays(monday,i))==day?cs.onPrimary:cs.onSurface)),Text('${addCalendarDays(monday,i).day}',style:TextStyle(fontWeight:FontWeight.bold,color:planDate(addCalendarDays(monday,i))==day?cs.onPrimary:cs.onSurface))])))))]),
+    const SizedBox(height:16),DropdownButtonFormField<String>(value:c,decoration:const InputDecoration(labelText:'Currency'),items:[for(final item in d.currencies)DropdownMenuItem(value:item,child:Text(item))],onChanged:(v){currency=v;refresh();}),
+    const SizedBox(height:12),Card(child:Padding(padding:const EdgeInsets.all(20),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+      Text(d.limit==null?'Recorded spending':'Remaining after today’s plans',style:Theme.of(context).textTheme.titleSmall),
+      Text('$c ${minorText(d.limit==null?spent:d.limit!-spent-pending)}',style:Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight:FontWeight.bold,color:d.limit!=null&&spent+pending>d.limit!?cs.error:cs.secondary)),
+      if(d.limit!=null&&d.limit!>0)LinearProgressIndicator(value:(spent/d.limit!).clamp(0.0,1.0).toDouble()),
+      ListTile(contentPadding:EdgeInsets.zero,title:const Text('Daily allowance'),trailing:TextButton(onPressed:()=>limit(d.limit),child:Text(d.limit==null?'Set limit':minorText(d.limit!)))),
+      Text('Recorded: $c ${minorText(spent)}'),Text('Planned spending: $c ${minorText(pending)}'),Text('Expected receipts (not available): $c ${minorText(receive)}'),
+    ]))),
+    const SizedBox(height:14),Text('Recorded expenses',style:Theme.of(context).textTheme.titleLarge),
+    if(d.actual.isEmpty)const Padding(padding:EdgeInsets.symmetric(vertical:12),child:Text('No recorded expenses on this day.')),
+    for(final e in d.actual)ListTile(leading:const Icon(Icons.check_circle_outline),title:Text('${e['description']}'),subtitle:Text('${e['category']}'),trailing:Text(minorText(e['amount_minor'] as int))),
+    const Divider(),Text('Due on this date',style:Theme.of(context).textTheme.titleLarge),
+    if(due.isEmpty)const Text('No current occurrences due.'),
+    for(final p in due)planCard(p,day.compareTo(today)<=0),
+    if(overdue.isNotEmpty)...[const Divider(),Text('Earlier unresolved occurrences',style:Theme.of(context).textTheme.titleLarge),for(final p in overdue)planCard(p,(p['due_date'] as String).compareTo(today)<=0)],
+    const Padding(padding:EdgeInsets.symmetric(vertical:8),child:Text('Only the next unresolved occurrence of each recurring plan is shown. Record or skip it to advance the series.'))
+   ]);
+  }));
+ }
+ Widget planCard(Map<String,Object?> p,bool canRecord)=>Card(child:ListTile(leading:Icon(p['direction']=='receive'?Icons.arrow_downward:Icons.schedule),title:Text('${p['name']}'),subtitle:Text("${p['due_date']} · ${p['wallet_name']??'Wallet unavailable'} · ${p['currency']} ${minorText(p['amount_minor'] as int)}"),trailing:PopupMenuButton<String>(onSelected:(v){if(v=='edit'){edit(p);}else{resolve(p,v=='record');}},itemBuilder:(_)=>[const PopupMenuItem(value:'edit',child:Text('Edit / reschedule')),if(canRecord)...[PopupMenuItem(value:'record',enabled:!busy,child:const Text('Record now')),PopupMenuItem(value:'skip',enabled:!busy,child:const Text('Skip'))]])));
+}

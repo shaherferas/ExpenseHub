@@ -1,4 +1,11 @@
 import 'package:flutter/material.dart';
+import 'dart:math' as math;
+import 'dart:convert';
+import 'package:file_picker/file_picker.dart';
+import 'dart:typed_data';
+import 'expense_filters.dart';
+import 'wallet_adjustments.dart';
+import 'cashflow.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:pdf/pdf.dart';
@@ -18,8 +25,8 @@ Future<void> printReceipt(Map<String,Object?> r) async {
  await Printing.layoutPdf(name:'ExpenseHub-receipt.pdf',onLayout:(_) => doc.save());
 }
 class FinancePage extends StatefulWidget {
- final SqliteRepository repo;final String section;final String? projectFilter,projectScope;
- const FinancePage(this.repo,this.section,{super.key,this.projectFilter,this.projectScope});
+ final SqliteRepository repo;final String section;final String? projectFilter,projectScope;final int? targetId;
+ const FinancePage(this.repo,this.section,{super.key,this.projectFilter,this.projectScope,this.targetId});
  @override State<FinancePage> createState()=>_FinancePageState();
 }
 class _FinancePageState extends State<FinancePage>{
@@ -91,7 +98,7 @@ class _FinancePageState extends State<FinancePage>{
  }
  Future<List<Map<String,Object?>>> load()async{
   if(section=='savings')return db.rawQuery('SELECT s.*,w.name AS wallet,w.currency,COALESCE(p.lifehub_title,p.name) AS project_title FROM savings s JOIN wallets w ON w.id=s.wallet_id LEFT JOIN projects p ON p.name=s.project WHERE (? IS NULL OR s.project=?) ORDER BY date DESC',[widget.projectFilter,widget.projectFilter]);
-  final rows=await db.query(section,where:section=='budgets'&&widget.projectFilter!=null?'project=?':null,whereArgs:section=='budgets'&&widget.projectFilter!=null?[widget.projectFilter]:null,orderBy:section=='currencies'?'code':section=='exchange_rates'?'date DESC':'name');
+  final rows=await db.query(section,where:widget.targetId!=null?'id=?':section=='budgets'&&widget.projectFilter!=null?'project=?':null,whereArgs:widget.targetId!=null?[widget.targetId]:section=='budgets'&&widget.projectFilter!=null?[widget.projectFilter]:null,orderBy:section=='currencies'?'code':section=='exchange_rates'?'date DESC':'name');
   if(section!='budgets')return rows;
   final result=<Map<String,Object?>>[];
   for(final b in rows){final expenses=await db.query('expenses',where:"workspace=? AND date>=? AND date<=? AND (?='' OR project=?)",whereArgs:[b['workspace'],b['start_date'],b['end_date'],b['project'],b['project']]);double used=0;int missing=0;for(final e in expenses){final v=await widget.repo.convertMinor(e['amount_minor'] as int,e['currency'] as String,b['currency'] as String,e['date'] as String);if(v==null){missing++;}else{used+=v;}}result.add({...b,'used':used,'missing':missing});}return result;
@@ -104,13 +111,105 @@ class AnalyticsPage extends StatefulWidget{
  @override State<AnalyticsPage> createState()=>_AnalyticsPageState();
 }
 class _AnalyticsPageState extends State<AnalyticsPage>{
- String currency='USD',group='Category',from='2000-01-01',to=today(),workspaceFilter='';List<String> currencies=['USD'];bool ready=false;
+ String currency='USD',group='Category',from=DateTime(DateTime.now().year,DateTime.now().month,1).toIso8601String().substring(0,10),to=today(),workspaceFilter='';
+ List<String> currencies=['USD'];bool ready=false;ExpenseFilter filter=const ExpenseFilter();
+ late Future<AnalyticsResult> result;
  @override void initState(){super.initState();init();}
- Future<void> init()async{final db=widget.repo.db;final cs=(await db.query('currencies',orderBy:'code')).map((x)=>x['code'] as String).toList();final pref=await db.query('preferences',where:"key='default_currency'");if(mounted)setState((){currencies=cs.isEmpty?['USD']:cs;final d=pref.isEmpty?'USD':pref.first['value'] as String;currency=currencies.contains(d)?d:currencies.first;ready=true;});}
- Future<({Map<String,double> totals,int missing,int count})> load()async{
- final rows=await widget.repo.db.rawQuery("SELECT e.*,c.name AS company,w.name AS wallet,COALESCE(v.peoplehub_name,v.name) AS vendor FROM expenses e LEFT JOIN projects p ON p.name=e.project LEFT JOIN companies c ON c.id=p.company_id LEFT JOIN wallets w ON w.id=e.wallet_id LEFT JOIN vendors v ON v.id=e.vendor_id WHERE e.date>=? AND e.date<=? AND (? IS NULL OR e.workspace=?) AND (? IS NULL OR e.report_id=?)",[from,to,widget.workspace??(workspaceFilter.isEmpty?null:workspaceFilter),widget.workspace??(workspaceFilter.isEmpty?null:workspaceFilter),widget.reportId,widget.reportId]);
- final totals=<String,double>{};int missing=0;for(final e in rows){final amount=await widget.repo.convertMinor(e['amount_minor'] as int,e['currency'] as String,currency,e['date'] as String);if(amount==null){missing++;continue;}final key=(group=='Month'?(e['date'] as String).substring(0,7):group=='Company'?e['company']:group=='Project'?e['project']:group=='Wallet'?e['wallet']:group=='Vendor'?e['vendor']:e['category'])?.toString()??'Unassigned';totals.update(key.isEmpty?'Unassigned':key,(v)=>v+amount,ifAbsent:()=>amount);}return (totals:totals,missing:missing,count:rows.length);
+ Future<void> init()async{final db=widget.repo.db;final cs=(await db.query('currencies',orderBy:'code')).map((x)=>x['code'] as String).toList();final pref=await db.query('preferences',where:"key='default_currency'");if(mounted)setState((){currencies=cs.isEmpty?['USD']:cs;final d=pref.isEmpty?'USD':pref.first['value'] as String;currency=currencies.contains(d)?d:currencies.first;ready=true;result=load();});}
+ void refresh(){if(mounted)setState(()=>result=load());}
+ String key(Map<String,Object?> e,String grouping){final value=(switch(grouping){'Day'=>e['date'],'Month'=>(e['date'] as String).substring(0,7),'Company'=>e['company'],'Project'=>e['project_label'],'Wallet'=>e['wallet'],'Vendor'=>e['vendor'],'Person'=>e['person'],'Report'=>e['report'],_=>e['category']})?.toString()??'Unassigned';return value.isEmpty?'Unassigned':value;}
+ Future<AnalyticsResult> load()async{
+  final grouping=group,reporting=currency,start=from,end=to,applied=filter,scope=widget.workspace??(workspaceFilter.isEmpty?null:workspaceFilter);
+  final all=await joinedExpenses(widget.repo,workspace:scope,from:start,to:end,reportId:widget.reportId);
+  final rows=all.where(applied.matches).toList(),totals=<String,double>{},days=<String,double>{},native=<String,int>{},details=<String,List<Map<String,Object?>>>{};
+  int missing=0;double grand=0;
+  for(final e in rows){
+    final c=e['currency'] as String,a=e['amount_minor'] as int;
+    native.update(c,(v)=>v+a,ifAbsent:()=>a);
+    final k=key(e,grouping);details.putIfAbsent(k,()=>[]).add(e);
+    final amount=await widget.repo.convertMinor(a,c,reporting,e['date'] as String);
+    if(amount==null){missing++;continue;}
+    grand+=amount;totals.update(k,(v)=>v+amount,ifAbsent:()=>amount);
+    days.update(e['date'] as String,(v)=>v+amount,ifAbsent:()=>amount);
+  }
+  final a=DateTime.parse(start),b=DateTime.parse(end);final count=DateTime.utc(b.year,b.month,b.day).difference(DateTime.utc(a.year,a.month,a.day)).inDays+1;
+  final prevTo=DateTime(a.year,a.month,a.day-1).toIso8601String().substring(0,10),prevFrom=DateTime(a.year,a.month,a.day-count).toIso8601String().substring(0,10);
+  final previous=(await joinedExpenses(widget.repo,workspace:scope,from:prevFrom,to:prevTo,reportId:widget.reportId)).where(applied.matches);
+  double prior=0;int previousMissing=0;
+  for(final e in previous){final x=await widget.repo.convertMinor(e['amount_minor'] as int,e['currency'] as String,reporting,e['date'] as String);if(x==null){previousMissing++;}else{prior+=x;}}
+  return AnalyticsResult(totals,days,native,details,rows,missing,previousMissing,grand,prior,count);
  }
- Future<void> printChart(Map<String,double> data,int missing)async{final doc=pw.Document();final max=data.values.fold<double>(1,(a,b)=>a>b?a:b);doc.addPage(pw.MultiPage(build:(_)=>[pw.Text('ExpenseHub analytics',style:pw.TextStyle(fontSize:22,fontWeight:pw.FontWeight.bold)),pw.Text('$from to $to | $group | $currency'),pw.Text('Missing rates: $missing (excluded)'),pw.Divider(),for(final e in data.entries)pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[pw.Text('${e.key}: ${fmt(e.value)} $currency'),pw.Container(height:10,width:350*e.value/max,color:PdfColors.teal),pw.SizedBox(height:8)])]));await Printing.layoutPdf(onLayout:(_)=>doc.save(),name:'ExpenseHub-analytics.pdf');}
- @override Widget build(BuildContext context)=>Scaffold(appBar:widget.embedded?null:AppBar(title:const Text('Expense analytics')),body:!ready?const Center(child:CircularProgressIndicator()):ListView(padding:const EdgeInsets.all(16),children:[if(widget.workspace==null)DropdownButtonFormField<String>(value:workspaceFilter,decoration:const InputDecoration(labelText:'Workspace'),items:const [DropdownMenuItem(value:'',child:Text('All workspaces')),DropdownMenuItem(value:'work',child:Text('Work')),DropdownMenuItem(value:'personal',child:Text('Personal'))],onChanged:(v)=>setState(()=>workspaceFilter=v??'')),Wrap(spacing:8,children:[for(final days in [7,30,90,365])ActionChip(label:Text('Last $days days'),onPressed:()=>setState((){final now=DateTime.now();to=today();from=now.subtract(Duration(days:days-1)).toIso8601String().substring(0,10);}))]),DropdownButtonFormField<String>(value:currency,decoration:const InputDecoration(labelText:'Reporting currency'),items:[for(final c in currencies)DropdownMenuItem(value:c,child:Text(c))],onChanged:(v)=>setState(()=>currency=v!)),DropdownButtonFormField<String>(value:group,decoration:const InputDecoration(labelText:'Group by'),items:[for(final c in ['Category','Month','Company','Project','Wallet','Vendor'])DropdownMenuItem(value:c,child:Text(c))],onChanged:(v)=>setState(()=>group=v!)),ListTile(title:Text('$from — $to'),trailing:const Icon(Icons.date_range),onTap:()async{final d=await showDateRangePicker(context:context,firstDate:DateTime(2000),lastDate:DateTime(2100));if(d!=null&&mounted)setState((){from=d.start.toIso8601String().substring(0,10);to=d.end.toIso8601String().substring(0,10);});}),FutureBuilder<({Map<String,double> totals,int missing,int count})>(future:load(),builder:(context,s){if(s.hasError)return Text('${s.error}');if(!s.hasData)return const Center(child:CircularProgressIndicator());final d=s.data!,max=d.totals.values.fold<double>(1,(a,b)=>a>b?a:b);return Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('Total: $currency ${fmt(d.totals.values.fold<double>(0,(a,b)=>a+b))}',style:Theme.of(context).textTheme.headlineSmall),Text('${d.count} expenses · ${d.missing} missing rates (excluded)'),for(final e in d.totals.entries)...[const SizedBox(height:12),Text('${e.key}: ${fmt(e.value)}'),LinearProgressIndicator(value:e.value/max)],const SizedBox(height:20),FilledButton.icon(onPressed:()=>printChart(d.totals,d.missing),icon:const Icon(Icons.print),label:const Text('Print / save PDF'))]);})]));
+ Future<void> printChart(AnalyticsResult d)async{
+   final doc=pw.Document();final max=d.totals.values.fold<double>(1,math.max);
+   doc.addPage(pw.MultiPage(build:(_)=>[pw.Text('ExpenseHub analytics',style:pw.TextStyle(fontSize:22,fontWeight:pw.FontWeight.bold)),pw.Text('$from to $to | $group | $currency'),pw.Text('Filtered expenses: ${d.rows.length} · Missing exchange rates: ${d.missing} (excluded from converted totals)'),pw.Text('Total: $currency ${fmt(d.total)}'),pw.Divider(),for(final e in d.totals.entries)pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[pw.Text('${e.key}: ${fmt(e.value)} $currency'),pw.Container(height:10,width:350*e.value/max,color:PdfColors.teal),pw.SizedBox(height:8)])]));await Printing.layoutPdf(onLayout:(_)=>doc.save(),name:'ExpenseHub-analytics.pdf');
+ }
+ Future<void> exportCsv(AnalyticsResult d)async{
+   String field(Object? value){var s=value?.toString()??'';if(RegExp(r'^[=+@-]').hasMatch(s))s="'$s";return '"${s.replaceAll('"','""')}"';}
+   const keys=['date','workspace','description','currency','amount_minor','category','project_label','wallet','company','person','vendor','report'];
+   final csv=[keys.map((k)=>k=='amount_minor'?'amount':k).join(','),for(final r in d.rows)keys.map((k)=>field(k=='amount_minor'?minorText(r[k] as int):r[k])).join(',')].join('\r\n');
+   try{await FilePicker.platform.saveFile(dialogTitle:'Export filtered expenses',fileName:'ExpenseHub-expenses.csv',bytes:Uint8List.fromList(utf8.encode(csv)),type:FileType.custom,allowedExtensions:['csv']);}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));}
+ }
+ Future<void> savePreset()async{
+   final db=widget.repo.db;
+   await db.rawInsert("INSERT OR REPLACE INTO preferences(key,value) VALUES('analytics_filter_preset',?)",[jsonEncode({'values':filter.values.map((k,v)=>MapEntry(k,v.toList())),'keywords':filter.keywords,'exclude':filter.exclude,'attachment':filter.attachment,'minimum':filter.minimum,'maximum':filter.maximum,'group':group,'currency':currency})]);
+   if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Filter preset saved')));
+ }
+ Future<void> restorePreset()async{
+   final rows=await widget.repo.db.query('preferences',where:"key='analytics_filter_preset'");
+   if(!mounted)return;
+   if(rows.isEmpty){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('No saved preset')));return;}
+   try{final d=jsonDecode(rows.first['value'] as String) as Map;final values=(d['values'] as Map).map((k,v)=>MapEntry(k as String,Set<String>.from(v as List)));
+   setState((){filter=ExpenseFilter(values:values,keywords:d['keywords'] as String,exclude:d['exclude'] as String,attachment:d['attachment'] as String,minimum:d['minimum'] as String,maximum:d['maximum'] as String);if(currencies.contains(d['currency']))currency=d['currency'] as String;if(groups.contains(d['group']))group=d['group'] as String;result=load();});}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Saved preset is invalid')));}
+ }
+ static const groups=['Category','Day','Month','Company','Project','Wallet','Vendor','Person','Report'];
+ void drill(String key,AnalyticsResult d){final rows=d.details[key]??[];showModalBottomSheet<void>(context:context,isScrollControlled:true,builder:(c)=>SafeArea(child:SizedBox(height:MediaQuery.sizeOf(c).height*.72,child:Column(children:[Padding(padding:const EdgeInsets.all(16),child:Text(key,style:Theme.of(c).textTheme.titleLarge)),Expanded(child:ListView(children:[for(final e in rows)ListTile(title:Text('${e['description']}'),subtitle:Text("${e['date']} · ${e['workspace']}"),trailing:Text("${e['currency']} ${minorText(e['amount_minor'] as int)}"))]))]))));}
+ @override Widget build(BuildContext context){
+   final cs=Theme.of(context).colorScheme;
+   return Scaffold(appBar:widget.embedded?null:AppBar(title:const Text('Analytics'),actions:[PopupMenuButton<String>(onSelected:(v)=>v=='save'?savePreset():restorePreset(),itemBuilder:(_)=>const [PopupMenuItem(value:'save',child:Text('Save filter preset')),PopupMenuItem(value:'restore',child:Text('Load filter preset'))])]),body:!ready?const Center(child:CircularProgressIndicator()):ListView(padding:const EdgeInsets.all(18),children:[
+     if(widget.workspace==null)DropdownButtonFormField<String>(value:workspaceFilter,decoration:const InputDecoration(labelText:'Workspace'),items:const [DropdownMenuItem(value:'',child:Text('All workspaces')),DropdownMenuItem(value:'work',child:Text('Work')),DropdownMenuItem(value:'personal',child:Text('Personal'))],onChanged:(v){workspaceFilter=v??'';refresh();}),
+     const SizedBox(height:10),Wrap(spacing:8,children:[for(final days in [1,7,30,90,365])ActionChip(label:Text(days==1?'Today':'Last $days days'),onPressed:(){final now=DateTime.now();to=today();from=DateTime(now.year,now.month,now.day-days+1).toIso8601String().substring(0,10);refresh();})]),
+     Row(children:[Expanded(child:TextButton.icon(onPressed:()async{final d=await showDateRangePicker(context:context,firstDate:DateTime(2000),lastDate:DateTime(2100),initialDateRange:DateTimeRange(start:DateTime.parse(from),end:DateTime.parse(to)));if(d!=null&&mounted){from=d.start.toIso8601String().substring(0,10);to=d.end.toIso8601String().substring(0,10);refresh();}},icon:const Icon(Icons.date_range),label:Text('$from – $to'))),IconButton(tooltip:'Advanced filters',onPressed:()async{final f=await pickExpenseFilter(context,widget.repo,filter);if(f!=null&&mounted){filter=f;refresh();}},icon:Badge(label:Text('${filter.count}'),isLabelVisible:filter.count>0,child:const Icon(Icons.tune)))]),
+     Row(children:[Expanded(child:DropdownButtonFormField<String>(value:currency,isExpanded:true,decoration:const InputDecoration(labelText:'Currency'),items:[for(final c in currencies)DropdownMenuItem(value:c,child:Text(c))],onChanged:(v){currency=v!;refresh();})),const SizedBox(width:10),Expanded(child:DropdownButtonFormField<String>(value:group,isExpanded:true,decoration:const InputDecoration(labelText:'Group by'),items:[for(final c in groups)DropdownMenuItem(value:c,child:Text(c))],onChanged:(v){group=v!;refresh();}))]),
+     const SizedBox(height:10),OutlinedButton.icon(onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>CashFlowPage(widget.repo))),icon:const Icon(Icons.account_balance_wallet_outlined),label:const Text('Wallet cash flow & forecast')),const SizedBox(height:18),FutureBuilder<AnalyticsResult>(future:result,builder:(context,s){
+       if(s.hasError)return Text('${s.error}');if(s.connectionState!=ConnectionState.done||!s.hasData)return const Center(child:CircularProgressIndicator());
+       final d=s.data!,entries=d.totals.entries.toList()..sort((a,b)=>b.value.compareTo(a.value));
+       final max=entries.fold<double>(1,(v,e)=>math.max(v,e.value));
+       final colors=[cs.primary,cs.secondary,const Color(0xff3193f5),const Color(0xfff57a3d),const Color(0xfff53d99),const Color(0xff8f4724)];
+       return Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Card(child:Padding(padding:const EdgeInsets.all(20),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const Text('Recorded spending'),Text('$currency ${fmt(d.total)}',style:Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight:FontWeight.bold)),Text('${d.rows.length} transactions · ${d.missing} missing rates'),const SizedBox(height:12),Text('Daily average: $currency ${fmt(d.total/d.dayCount)}'),Text(d.previousMissing>0||d.missing>0?'Previous-period comparison incomplete (missing exchange rates)': 'Previous equal period: $currency ${fmt(d.previous)} (${d.total-d.previous>=0?'+':''}${fmt(d.total-d.previous)})')]))),
+        const SizedBox(height:12),Text('Original currency totals',style:Theme.of(context).textTheme.titleMedium),for(final t in d.native.entries)ListTile(contentPadding:EdgeInsets.zero,title:Text(t.key),trailing:Text(minorText(t.value))),
+        if(d.missing>0)Text('Missing rates are excluded only from the converted chart. Original currency totals include all matching expenses.',style:TextStyle(color:cs.error)),
+        const SizedBox(height:14),Text('Spending by $group',style:Theme.of(context).textTheme.titleLarge),
+        if(entries.isNotEmpty&&d.total>0)Center(child:SizedBox(width:210,height:210,child:CustomPaint(painter:_Donut(entries.map((e)=>e.value).toList(),colors,cs.surface),child:Center(child:Text('${d.totals.length}\ngroups',textAlign:TextAlign.center,style:Theme.of(context).textTheme.titleMedium))))),
+        for(int i=0;i<entries.length;i++)InkWell(onTap:()=>drill(entries[i].key,d),child:Padding(padding:const EdgeInsets.symmetric(vertical:7),child:Column(children:[Row(children:[Icon(Icons.circle,size:12,color:colors[i%colors.length]),const SizedBox(width:8),Expanded(child:Text(entries[i].key)),Text(fmt(entries[i].value)),const Icon(Icons.chevron_right,size:16)]),const SizedBox(height:7),LinearProgressIndicator(value:entries[i].value/max,color:colors[i%colors.length])]))),
+        if(entries.isEmpty)const Text('No matching converted expenses.'),
+        for(final e in d.details.keys.where((k)=>!d.totals.containsKey(k)))ListTile(title:Text(e),subtitle:const Text('Missing conversion rates'),onTap:()=>drill(e,d),trailing:const Icon(Icons.chevron_right)),
+        const Divider(),Text('Daily spending trend',style:Theme.of(context).textTheme.titleLarge),
+        if(d.days.isNotEmpty)SizedBox(height:135,child:CustomPaint(painter:_Trend(d.days,from,to,cs.primary),size:Size.infinite)),
+        const SizedBox(height:14),Wrap(spacing:8,runSpacing:8,children:[FilledButton.icon(onPressed:()=>printChart(d),icon:const Icon(Icons.picture_as_pdf),label:const Text('PDF report')),OutlinedButton.icon(onPressed:()=>exportCsv(d),icon:const Icon(Icons.download),label:const Text('CSV export'))])
+       ]);
+     })
+   ]));
+ }
+}
+class AnalyticsResult{
+ final Map<String,double> totals,days;final Map<String,int> native;final Map<String,List<Map<String,Object?>>> details;final List<Map<String,Object?>> rows;
+ final int missing,previousMissing,dayCount;final double total,previous;
+ AnalyticsResult(this.totals,this.days,this.native,this.details,this.rows,this.missing,this.previousMissing,this.total,this.previous,this.dayCount);
+}
+class _Donut extends CustomPainter{
+ final List<double> amounts;final List<Color> colors;final Color background;
+ _Donut(this.amounts,this.colors,this.background);
+ @override void paint(Canvas canvas,Size size){final total=amounts.fold<double>(0,(a,b)=>a+b);if(total<=0)return;final rect=Rect.fromCircle(center:size.center(Offset.zero),radius:math.min(size.width,size.height)/2-17);var start=-math.pi/2;for(int i=0;i<amounts.length;i++){final sweep=amounts[i]/total*2*math.pi;canvas.drawArc(rect,start,sweep,false,Paint()..color=colors[i%colors.length]..style=PaintingStyle.stroke..strokeWidth=29);start+=sweep;}}
+ @override bool shouldRepaint(covariant _Donut oldDelegate)=>true;
+}
+class _Trend extends CustomPainter{
+ final Map<String,double> days;final String from,to;final Color color;
+ _Trend(this.days,this.from,this.to,this.color);
+ @override void paint(Canvas canvas,Size size){
+  final a=DateTime.parse(from),b=DateTime.parse(to),count=math.max(1,DateTime.utc(b.year,b.month,b.day).difference(DateTime.utc(a.year,a.month,a.day)).inDays+1),max=days.values.fold<double>(1,math.max);
+  final width=size.width/count,p=Paint()..color=color;
+  for(final e in days.entries){final d=DateTime.parse(e.key),i=DateTime.utc(d.year,d.month,d.day).difference(DateTime.utc(a.year,a.month,a.day)).inDays;final height=e.value/max*(size.height-10);canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(i*width,size.height-height,math.max(.5,width-1),height),const Radius.circular(3)),p);}
+ }
+ @override bool shouldRepaint(covariant _Trend oldDelegate)=>true;
 }

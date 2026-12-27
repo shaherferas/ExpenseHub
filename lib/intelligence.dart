@@ -5,6 +5,8 @@ import 'intelligence_engine.dart';
 import 'local_model.dart';
 import 'planner.dart';
 import 'assistant.dart';
+import 'wallet_dashboard.dart';
+import 'advanced.dart';
 
 class IntelligenceCenter extends StatelessWidget {
   final IntelligenceEngine engine;
@@ -27,15 +29,30 @@ class IntelligenceCenter extends StatelessWidget {
 
 class SmartInbox extends StatefulWidget {
   final IntelligenceEngine engine;
-  const SmartInbox(this.engine,{super.key});
+  final String? initialKey;
+  const SmartInbox(this.engine,{super.key,this.initialKey});
   @override State<SmartInbox> createState() => _SmartInboxState();
 }
 class _SmartInboxState extends State<SmartInbox> {
   late Future<List<Map<String,Object?>>> rows;
   bool budget = true, device = false, planner=true,pocket=true,cashflow=true,settingsReady = false;
   String error = '';
-  @override void initState() {super.initState(); rows=load(); unawaited(loadSettings()); unawaited(check());}
+  @override void initState() {super.initState(); rows=load(); unawaited(loadSettings()); unawaited(check());if(widget.initialKey!=null)WidgetsBinding.instance.addPostFrameCallback((_)=>openInitial());}
   Future<List<Map<String,Object?>>> load() => widget.engine.db.query('smart_notifications',where:'archived=0',orderBy:'created_at DESC, id DESC',limit:200);
+  Future<void> openInitial()async{
+    final key=widget.initialKey;if(key==null||key=='inbox')return;
+    try{await widget.engine.check();}catch(_){}
+    if(!mounted||auth.locked||!auth.signedIn)return;
+    final found=await widget.engine.db.query('smart_notifications',where:'event_key=?',whereArgs:[key]);
+    if(!mounted)return;
+    if(found.isNotEmpty){await openAlert(found.first);}
+    else{await openAlert({'event_key':key,'title':'Scheduled reminder','body':'This reminder may have changed since it was scheduled. Review the current record.','created_at':DateTime.now().toIso8601String()});}
+  }
+  Future<void> openAlert(Map<String,Object?> n)async{
+    if(!mounted||auth.locked||!auth.signedIn)return;
+    await Navigator.push(context,MaterialPageRoute(builder:(_)=>AlertDetails(widget.engine,n)));
+    final id=n['id'];if(id is int&&mounted&&auth.signedIn&&!auth.locked)await mark(id);
+  }
   Future<void> loadSettings() async {
     try {
       final b=await widget.engine.preference('smart_budget_alerts')!='0';
@@ -67,17 +84,55 @@ class _SmartInboxState extends State<SmartInbox> {
   @override Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Smart notifications'),actions:[IconButton(onPressed:check,icon:const Icon(Icons.refresh),tooltip:'Check now'),PopupMenuButton<String>(onSelected:(v)=>mark(null,archive:v=='clear'),itemBuilder:(_)=>const [PopupMenuItem(value:'read',child:Text('Mark all read')),PopupMenuItem(value:'clear',child:Text('Archive all'))])]),
     body: ListView(padding: const EdgeInsets.all(12),children:[
-      Card(child:Column(children:[SwitchListTile(value:budget,onChanged:settingsReady?setBudget:null,title:const Text('Budget alerts'),subtitle:const Text('80% and full budget limit')),SwitchListTile(value:planner,onChanged:settingsReady?(v)=>setExtra('smart_planner_alerts',v):null,title:const Text('Upcoming, due and overdue items')),SwitchListTile(value:pocket,onChanged:settingsReady?(v)=>setExtra('smart_pocket_alerts',v):null,title:const Text('Pocket money low balance')),SwitchListTile(value:cashflow,onChanged:settingsReady?(v)=>setExtra('smart_cashflow_alerts',v):null,title:const Text('Upcoming payment shortfalls')),SwitchListTile(value:device,onChanged:settingsReady?setDevice:null,title:const Text('Device alerts'),subtitle:const Text('Privacy-safe Android notifications; details stay in the app'))])),
+      Card(child:ExpansionTile(title:const Text('Notification preferences'),leading:const Icon(Icons.settings_outlined),children:[SwitchListTile(value:budget,onChanged:settingsReady?setBudget:null,title:const Text('Budget alerts'),subtitle:const Text('80% and full budget limit')),SwitchListTile(value:planner,onChanged:settingsReady?(v)=>setExtra('smart_planner_alerts',v):null,title:const Text('Upcoming, due and overdue items')),SwitchListTile(value:pocket,onChanged:settingsReady?(v)=>setExtra('smart_pocket_alerts',v):null,title:const Text('Pocket money low balance')),SwitchListTile(value:cashflow,onChanged:settingsReady?(v)=>setExtra('smart_cashflow_alerts',v):null,title:const Text('Upcoming payment shortfalls')),SwitchListTile(value:device,onChanged:settingsReady?setDevice:null,title:const Text('Device alerts'),subtitle:const Text('Privacy-safe Android notifications; details stay in the app'))])),
       const Padding(padding:EdgeInsets.all(8),child:Text('Upcoming money reminders also use Android alarms at about 9 AM when device alerts are enabled. Android can delay alarms. Balance and budget checks run while the app is open or when unlocked.')),
       if(error.isNotEmpty)Padding(padding:const EdgeInsets.all(8),child:Text(error,style:TextStyle(color:Theme.of(context).colorScheme.error))),
       FutureBuilder<List<Map<String,Object?>>>(future:rows,builder:(_,s){
         if(s.hasError)return Text('Could not load notifications: ${s.error}');
         if(!s.hasData)return const Center(child:CircularProgressIndicator());
         if(s.data!.isEmpty)return const Padding(padding:EdgeInsets.all(24),child:Center(child:Text('No notifications yet.')));
-        return Column(children:[for(final n in s.data!)Card(child:ListTile(leading:Icon(n['read']==0?Icons.notifications_active:Icons.notifications_none),title:Text(n['title'] as String,style:TextStyle(fontWeight:n['read']==0?FontWeight.bold:FontWeight.normal)),subtitle:Text('${n['body']}\n${DateTime.tryParse(n['created_at'] as String)?.toLocal().toString().substring(0,16)??''}'),onTap:()=>mark(n['id'] as int),trailing:IconButton(icon:const Icon(Icons.archive_outlined),tooltip:'Archive',onPressed:()=>mark(n['id'] as int,archive:true))))]);
+        return Column(children:[for(final n in s.data!)Card(child:ListTile(leading:Icon(n['read']==0?Icons.notifications_active:Icons.notifications_none),title:Text(n['title'] as String,style:TextStyle(fontWeight:n['read']==0?FontWeight.bold:FontWeight.normal)),subtitle:Text('${n['body']}\n${DateTime.tryParse(n['created_at'] as String)?.toLocal().toString().substring(0,16)??''}'),onTap:()=>openAlert(n),trailing:IconButton(icon:const Icon(Icons.archive_outlined),tooltip:'Archive',onPressed:()=>mark(n['id'] as int,archive:true))))]);
       }),
     ]),
   );
+}
+
+class AlertDetails extends StatelessWidget{
+ final IntelligenceEngine engine;final Map<String,Object?> alert;
+ const AlertDetails(this.engine,this.alert,{super.key});
+ Future<({String kind,int id,Map<String,Object?> row})?> target()async{
+   final parts=(alert['event_key'] as String).split(':');
+   if(parts.length<2)return null;
+   var id=int.tryParse(parts[1]);if(id==null)return null;
+   String kind;
+   switch(parts[0]){
+     case 'plan':kind='planned_transactions';break;
+     case 'budget':kind='budgets';break;
+     case 'pocket':case 'cashflow':kind='wallets';break;
+     case 'rule':
+       final rules=await engine.db.query('automation_rules',where:'id=?',whereArgs:[id]);if(rules.isEmpty)return null;
+       if(rules.first['kind']=='wallet_low'&&rules.first['target_id'] is int){kind='wallets';id=rules.first['target_id'] as int;}
+       else if(rules.first['kind']=='budget_threshold'&&parts.length>2&&int.tryParse(parts[2])!=null){kind='budgets';id=int.parse(parts[2]);}
+       else{kind='automation_rules';}break;
+     default:return null;
+   }
+   final rows=await engine.db.query(kind,where:'id=?',whereArgs:[id]);
+   if(rows.isEmpty)return null;
+   final row=rows.first;
+   // An old recurrence must not offer recording the new occurrence as if it were the old one.
+   if(kind=='planned_transactions'&&(parts.length<3||row['due_date']!=parts[2]||row['enabled']!=1))return null;
+   return (kind:kind,id:id,row:row);
+ }
+ @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Notification')),body:ListView(padding:const EdgeInsets.all(24),children:[
+   Icon(Icons.notifications_active_outlined,size:44,color:Theme.of(context).colorScheme.primary),const SizedBox(height:18),
+   Text('${alert['title']}',style:Theme.of(context).textTheme.headlineSmall),const SizedBox(height:12),Text('${alert['body']}',style:Theme.of(context).textTheme.bodyLarge),const SizedBox(height:12),Text('${alert['created_at']}',style:Theme.of(context).textTheme.bodySmall),const SizedBox(height:24),
+   FutureBuilder(future:target(),builder:(c,s){
+     if(s.hasError)return const Text('Related record could not be loaded.');if(s.connectionState!=ConnectionState.done)return const LinearProgressIndicator();
+     final t=s.data;if(t==null)return const Text('This reminder has no active related record. It may have been completed, changed or deleted.');
+     final label=switch(t.kind){'wallets'=>'Open wallet','budgets'=>'Open budget','planned_transactions'=>'Open scheduled payment',_=>'Open automation'};
+     return FilledButton.icon(onPressed:(){if(!auth.signedIn||auth.locked)return;Navigator.push(context,MaterialPageRoute(builder:(_)=>switch(t.kind){'wallets'=>WalletDetail(engine.repo,t.id),'budgets'=>FinancePage(engine.repo,'budgets',targetId:t.id),'planned_transactions'=>PlannerPage(engine,t.row['workspace'] as String,initialPlanId:t.id),_=>AutomationsPage(engine)}));},icon:const Icon(Icons.open_in_new),label:Text(label));
+   })
+ ]));
 }
 
 class AutomationsPage extends StatefulWidget {

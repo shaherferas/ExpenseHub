@@ -28,6 +28,13 @@ String? reminderOccurrence(String kind, int day, DateTime now) {
 /// Device notifications contain no financial details, even on a locked screen.
 class SmartDeviceAlerts {
   static const _channel = MethodChannel('expensehub/smart_notifications');
+  static set onTap(void Function()? callback){
+    _channel.setMethodCallHandler(callback==null?null:(call)async{if(call.method=='alertTapped')callback();});
+  }
+  static Future<String?> takeAlert() async {
+    try{return await _channel.invokeMethod<String>('takeAlert');}
+    on PlatformException{return null;}on MissingPluginException{return null;}
+  }
   static Future<bool> request() async {
     try { return await _channel.invokeMethod<bool>('request') ?? false; }
     on PlatformException { return false; } on MissingPluginException { return false; }

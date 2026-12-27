@@ -21,10 +21,10 @@ class SqliteRepository implements ExpenseRepository {
   SqliteRepository(this.db);
   static Future<SqliteRepository> open() async {
     if (Platform.isWindows || Platform.isLinux) { sqfliteFfiInit(); databaseFactory = databaseFactoryFfi; }
-    final db = await openDatabase(p.join(await getDatabasesPath(),'expensehub.db'), version:10,onUpgrade:(db,old,v) async { if(old<2) await upgrade(db); if(old<3) await upgrade3(db); if(old<4) await upgrade4(db); if(old<5) await upgrade5(db); if(old<6) await upgrade6(db); if(old<7) await upgrade7(db); if(old<8) await upgrade8(db); if(old<9) await upgrade9(db); if(old<10) await upgrade10(db); },onCreate:(db,v) async {
+    final db = await openDatabase(p.join(await getDatabasesPath(),'expensehub.db'), version:11,onUpgrade:(db,old,v) async { if(old<2) await upgrade(db); if(old<3) await upgrade3(db); if(old<4) await upgrade4(db); if(old<5) await upgrade5(db); if(old<6) await upgrade6(db); if(old<7) await upgrade7(db); if(old<8) await upgrade8(db); if(old<9) await upgrade9(db); if(old<10) await upgrade10(db); if(old<11) await upgrade11(db); },onCreate:(db,v) async {
       await db.execute("CREATE TABLE expenses(id TEXT PRIMARY KEY, workspace TEXT NOT NULL, owner_id TEXT NOT NULL DEFAULT 'local', description TEXT NOT NULL, amount_minor INTEGER NOT NULL CHECK(amount_minor > 0), currency TEXT NOT NULL, category TEXT NOT NULL, project TEXT NOT NULL, source TEXT NOT NULL, date TEXT NOT NULL, notes TEXT NOT NULL, updated_at TEXT NOT NULL)");
       await db.execute('CREATE TABLE projects(name TEXT PRIMARY KEY)');
-      await db.execute('CREATE INDEX expense_workspace_date ON expenses(workspace,date)'); await upgrade(db); await upgrade3(db); await upgrade4(db); await upgrade5(db); await upgrade6(db); await upgrade7(db); await upgrade8(db); await upgrade9(db); await upgrade10(db);
+      await db.execute('CREATE INDEX expense_workspace_date ON expenses(workspace,date)'); await upgrade(db); await upgrade3(db); await upgrade4(db); await upgrade5(db); await upgrade6(db); await upgrade7(db); await upgrade8(db); await upgrade9(db); await upgrade10(db); await upgrade11(db);
     });
     return SqliteRepository(db);
   }
@@ -104,6 +104,41 @@ class SqliteRepository implements ExpenseRepository {
       await db.execute("ALTER TABLE $table ADD COLUMN peoplehub_archived INTEGER NOT NULL DEFAULT 0");
       await db.execute("CREATE UNIQUE INDEX ${table}_peoplehub_id ON $table(peoplehub_id)");
     }
+  }
+  static Future<void> upgrade11(Database db) async {
+    await db.execute("ALTER TABLE wallets ADD COLUMN excluded INTEGER NOT NULL DEFAULT 0 CHECK(excluded IN (0,1))");
+    await db.execute("ALTER TABLE wallets ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0");
+    await db.execute("CREATE TABLE wallet_adjustments(id INTEGER PRIMARY KEY AUTOINCREMENT, wallet_id INTEGER NOT NULL REFERENCES wallets(id), currency TEXT NOT NULL, before_minor INTEGER NOT NULL, after_minor INTEGER NOT NULL, delta_minor INTEGER NOT NULL CHECK(delta_minor<>0), date TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', reversal_of INTEGER UNIQUE, CHECK(after_minor-before_minor=delta_minor))");
+    await db.execute("CREATE INDEX adjustment_wallet ON wallet_adjustments(wallet_id,date)");
+    await db.execute("CREATE TABLE daily_limits(workspace TEXT NOT NULL CHECK(workspace IN ('work','personal')), currency TEXT NOT NULL, day TEXT NOT NULL, amount_minor INTEGER NOT NULL CHECK(amount_minor>=0), PRIMARY KEY(workspace,currency,day))");
+  }
+  /// Reconciliation is not an expense or wallet credit. Verify the displayed
+  /// balance and currency in the same transaction before writing the audit row.
+  Future<void> rebalance(int walletId,int expected,int target,String currency,String note) async {
+    if(target.abs()>100000000000000)throw StateError('Balance is outside the supported range.');
+    await db.transaction((tx) async {
+      final rows=await tx.query('wallets',where:'id=?',whereArgs:[walletId]);
+      if(rows.isEmpty||rows.single['currency']!=currency||rows.single['balance_minor']!=expected)throw StateError('Wallet changed. Refresh and review the new balance.');
+      final delta=target-expected;
+      if(delta==0)return;
+      await tx.insert('wallet_adjustments',{'wallet_id':walletId,'currency':currency,'before_minor':expected,'after_minor':target,'delta_minor':delta,'date':DateTime.now().toIso8601String(),'note':note.trim()});
+      await tx.update('wallets',{'balance_minor':target},where:'id=?',whereArgs:[walletId]);
+    });
+  }
+  Future<void> reverseAdjustment(int id) async {
+    await db.transaction((tx) async {
+      final records=await tx.query('wallet_adjustments',where:'id=?',whereArgs:[id]);
+      if(records.isEmpty||records.single['reversal_of']!=null)throw StateError('Adjustment is unavailable.');
+      final r=records.single;
+      if((await tx.query('wallet_adjustments',where:'reversal_of=?',whereArgs:[id])).isNotEmpty)throw StateError('Adjustment was already reversed.');
+      final wallets=await tx.query('wallets',where:'id=?',whereArgs:[r['wallet_id']]);
+      if(wallets.isEmpty||wallets.single['currency']!=r['currency'])throw StateError('Wallet is unavailable.');
+      final before=wallets.single['balance_minor'] as int, delta=-(r['delta_minor'] as int);
+      final after=before+delta;
+      if(after.abs()>100000000000000)throw StateError('Balance is outside the supported range.');
+      await tx.insert('wallet_adjustments',{'wallet_id':r['wallet_id'],'currency':r['currency'],'before_minor':before,'after_minor':after,'delta_minor':delta,'date':DateTime.now().toIso8601String(),'note':'Reversal','reversal_of':id});
+      await tx.update('wallets',{'balance_minor':after},where:'id=?',whereArgs:[r['wallet_id']]);
+    });
   }
   Future<void> changeTransfer(Map<String,Object?> value,{int? id}) async {
     await db.transaction((tx) async {

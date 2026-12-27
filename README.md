@@ -30,3 +30,6 @@ Run the Android workflow under GitHub Actions and download the ExpenseHub-Androi
 
 ## AssistantHub graph context
 Approve the installed AssistantHub from Export for ChatGPT / AI > AssistantHub context. A minimal structured snapshot is encrypted locally and served only to the approved installed package/certificate. Source refresh happens while in use; timestamps reveal staleness. Revoke to stop reads; exported copies cannot be recalled. No app data changes are allowed via this provider. The APK pipeline builds ARM64 without automatic Flutter analysis/tests; tests remain in the repository.
+
+## 0.14 preview
+See [Ivy redesign preview](docs/ivy-redesign.md) and [third-party notices](THIRD_PARTY_NOTICES.md). Source is distributed under GPL-3.0-only.

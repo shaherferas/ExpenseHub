@@ -2,7 +2,7 @@ name: Build ExpenseHub APK
 on:
   workflow_dispatch:
   push:
-    branches: [main, master, feature/offline-gguf, feature/lifehub-bridge]
+    branches: [main, master, feature/offline-gguf, feature/lifehub-bridge, feature/ivy-redesign]
 permissions:
   contents: read
 jobs:
