@@ -8,13 +8,13 @@ import 'planner.dart';
 import 'wallet_adjustments.dart';
 
 class DailyPlanner extends StatefulWidget{
- final IntelligenceEngine engine;final String workspace;
- const DailyPlanner(this.engine,this.workspace,{super.key});
+ final IntelligenceEngine engine;final String workspace;final String? initialCurrency;
+ const DailyPlanner(this.engine,this.workspace,{super.key,this.initialCurrency});
  @override State<DailyPlanner> createState()=>_DailyPlannerState();
 }
 class _DailyPlannerState extends State<DailyPlanner>{
  DateTime date=calendarDay(DateTime.now());late String workspace=widget.workspace=='all'?'personal':widget.workspace;
- String? currency;bool busy=false;
+ late String? currency=widget.initialCurrency;bool busy=false;
  late Future<({List<String> currencies,List<Map<String,Object?>> actual,List<Map<String,Object?>> planned,int? limit})> data=load();
  Future<({List<String> currencies,List<Map<String,Object?>> actual,List<Map<String,Object?>> planned,int? limit})> load()async{
    final db=widget.engine.db,day=planDate(date),ws=workspace;

@@ -23,6 +23,7 @@ import 'ivy_theme.dart';
 import 'wallet_dashboard.dart';
 import 'expense_filters.dart';
 import 'daily_planner.dart';
+import 'home_dashboard.dart';
 import 'wallet_adjustments.dart';
 
 Future<void> main() async {
@@ -50,14 +51,21 @@ class Home extends StatefulWidget {
   @override State<Home> createState()=>_HomeState();
 }
 class _HomeState extends State<Home> with WidgetsBindingObserver {
-  String workspace='work'; int tab=0; String search=''; ExpenseFilter filter=const ExpenseFilter(); bool hideBalance=false; DateTime month=DateTime(DateTime.now().year,DateTime.now().month);
-  late Future<List<Map<String,Object?>>> expenseRows;
-  Future<List<Map<String,Object?>>> loadExpenses(){final repo=widget.repo;return repo is SqliteRepository?joinedExpenses(repo,workspace:workspace=='all'?null:workspace):repo.list(workspace=='all'?'work':workspace);}
+  String workspace='work'; int tab=0; String search=''; ExpenseFilter filter=const ExpenseFilter();
+  bool hideBalance=false,showAllTransactions=false;
+  String? dashboardCurrency;
+  DateTime month=DateTime(DateTime.now().year,DateTime.now().month);
+  late Future<HomeDashboardData> dashboard;
+  Future<HomeDashboardData> loadDashboard()=>HomeDashboardData.load(widget.repo,workspace,month);
+  void changeMonth(int delta){setState((){month=DateTime(month.year,month.month+delta);showAllTransactions=false;dashboard=loadDashboard();});}
+  Future<void> openWallet(Map<String,Object?> wallet)async{final repo=widget.repo;if(repo is! SqliteRepository)return;
+    await Navigator.push(context,MaterialPageRoute(builder:(_)=>WalletDetail(repo,wallet['id'] as int,onExpense:(row)=>edit(row))));if(mounted)refresh();}
+  void viewWallets(){setState(()=>tab=1);}
   IntelligenceEngine? intelligence; Timer? smartTimer, projectTimer;
   int unreadAlerts=0; bool foreground=true; bool alertNavigationBusy=false;String? pendingAlertKey;
-  @override void initState(){super.initState();expenseRows=loadExpenses();if(widget.repo is SqliteRepository){intelligence=IntelligenceEngine(widget.repo as SqliteRepository);WidgetsBinding.instance.addObserver(this);auth.addListener(checkIntelligence);auth.addListener(syncProjects);projectTimer=Timer.periodic(const Duration(seconds:30),(_)=>syncProjects());smartTimer=Timer.periodic(const Duration(minutes:3),(_)=>checkIntelligence());WidgetsBinding.instance.addPostFrameCallback((_){checkIntelligence();syncProjects();openPendingAlert();});auth.addListener(openPendingAlert);SmartDeviceAlerts.onTap=openPendingAlert;}}
+  @override void initState(){super.initState();dashboard=loadDashboard();if(widget.repo is SqliteRepository){intelligence=IntelligenceEngine(widget.repo as SqliteRepository);WidgetsBinding.instance.addObserver(this);auth.addListener(checkIntelligence);auth.addListener(syncProjects);projectTimer=Timer.periodic(const Duration(seconds:30),(_)=>syncProjects());smartTimer=Timer.periodic(const Duration(minutes:3),(_)=>checkIntelligence());WidgetsBinding.instance.addPostFrameCallback((_){checkIntelligence();syncProjects();openPendingAlert();});auth.addListener(openPendingAlert);SmartDeviceAlerts.onTap=openPendingAlert;}}
   @override void dispose(){smartTimer?.cancel();projectTimer?.cancel();auth.removeListener(syncProjects);auth.removeListener(checkIntelligence);auth.removeListener(openPendingAlert);SmartDeviceAlerts.onTap=null;WidgetsBinding.instance.removeObserver(this);super.dispose();}
-  @override void didChangeAppLifecycleState(AppLifecycleState state){foreground=state==AppLifecycleState.resumed;if(foreground){checkIntelligence();syncProjects();openPendingAlert();}}
+  @override void didChangeAppLifecycleState(AppLifecycleState state){foreground=state==AppLifecycleState.resumed;if(foreground){refresh();syncProjects();openPendingAlert();}}
   void openPendingAlert(){final engine=intelligence;if(engine==null||!mounted||!foreground||!auth.signedIn||auth.locked||alertNavigationBusy)return;
     unawaited(()async{alertNavigationBusy=true;try{
       pendingAlertKey=await SmartDeviceAlerts.takeAlert()??pendingAlertKey;final key=pendingAlertKey;if(key==null||!mounted||auth.locked||!auth.signedIn)return;
@@ -88,8 +96,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   void checkIntelligence(){final engine=intelligence;if(engine==null||!foreground||!auth.signedIn||auth.locked)return;unawaited(()async{try{await engine.check();final count=await engine.unread();if(mounted&&count!=unreadAlerts)setState(()=>unreadAlerts=count);}catch(e){debugPrint('Intelligence check failed: $e');}}());}
   Future<void> openIntelligence({bool inbox=false})async{final engine=intelligence;if(engine==null)return;final scope=inbox?workspace:await chooseWorkspace();if(scope==null||!mounted)return;FocusManager.instance.primaryFocus?.unfocus();await Navigator.push(context,MaterialPageRoute(builder:(_)=>inbox?SmartInbox(engine):IntelligenceCenter(engine,scope)));if(mounted)refresh();}
   Future<String?> chooseWorkspace() async {if(workspace!='all')return workspace;return showModalBottomSheet<String>(context:context,builder:(c)=>SafeArea(child:Column(mainAxisSize:MainAxisSize.min,children:[const ListTile(title:Text('Choose workspace')),ListTile(leading:const Icon(Icons.person_outline),title:const Text('Personal'),onTap:()=>Navigator.pop(c,'personal')),ListTile(leading:const Icon(Icons.work_outline),title:const Text('Work'),onTap:()=>Navigator.pop(c,'work'))])));}
-  Future<void> openPlanner({bool pocket=false,bool daily=false})async{final e=intelligence;if(e==null)return;final scope=daily||pocket?workspace:await chooseWorkspace();if(scope==null||!mounted)return;await Navigator.push(context,MaterialPageRoute(builder:(_)=>pocket?PocketMoneyPage(e):daily?DailyPlanner(e,scope):PlannerPage(e,scope)));if(mounted)refresh();}
-  void refresh(){if(mounted)setState(()=>expenseRows=loadExpenses());checkIntelligence();if(foreground&&auth.signedIn&&!auth.locked&&widget.repo is SqliteRepository)unawaited(refreshAssistantContext(()=>expenseAssistantSnapshot(widget.repo as SqliteRepository)));}
+  Future<void> openPlanner({bool pocket=false,bool daily=false,String? currency})async{final e=intelligence;if(e==null)return;final scope=pocket?workspace:await chooseWorkspace();if(scope==null||!mounted)return;await Navigator.push(context,MaterialPageRoute(builder:(_)=>pocket?PocketMoneyPage(e):daily?DailyPlanner(e,scope,initialCurrency:currency):PlannerPage(e,scope)));if(mounted)refresh();}
+  void refresh(){if(mounted)setState(()=>dashboard=loadDashboard());checkIntelligence();if(foreground&&auth.signedIn&&!auth.locked&&widget.repo is SqliteRepository)unawaited(refreshAssistantContext(()=>expenseAssistantSnapshot(widget.repo as SqliteRepository)));}
   Future<void> createMenu() async {
     FocusManager.instance.primaryFocus?.unfocus();
     final action=await showModalBottomSheet<String>(context:context,builder:(ctx)=>SafeArea(child:Padding(padding:const EdgeInsets.fromLTRB(20,0,20,24),child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
@@ -133,38 +141,87 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         IconButton(icon:const Icon(Icons.more_horiz),tooltip:'More',onPressed:more)]),
       bottomNavigationBar:SafeArea(top:false,child:Container(padding:const EdgeInsets.fromLTRB(18,7,18,10),decoration:BoxDecoration(color:cs.surface,borderRadius:const BorderRadius.vertical(top:Radius.circular(26))),child:Row(mainAxisAlignment:MainAxisAlignment.spaceAround,children:[
         _nav(Icons.home_outlined,'Home',0),Semantics(button:true,label:'Add transaction',child:InkWell(borderRadius:BorderRadius.circular(21),onTap:createMenu,child:Container(width:64,height:56,decoration:BoxDecoration(gradient:LinearGradient(colors:tab==1?[ivyGreen,const Color(0xff0c7a56)]:[ivyLightPurple,ivyPurple]),borderRadius:BorderRadius.circular(21)),child:const Icon(Icons.add,color:Colors.white,size:34)))),_nav(Icons.account_balance_wallet_outlined,'Wallets',1)]))),
-      body:tab==1&&repo is SqliteRepository?WalletDashboard(repo,manage:()=>manage('wallets'),openExpense:(r)=>edit(r)):SafeArea(child:FutureBuilder<List<Map<String,Object?>>>(future:expenseRows,builder:(ctx,s){
-        if(s.hasError)return Center(child:Text('Database error: ${s.error}'));if(!s.hasData)return const Center(child:CircularProgressIndicator());
-        final rows=s.data!,first=DateTime(month.year,month.month,1).toIso8601String().substring(0,10),last=DateTime(month.year,month.month+1,0).toIso8601String().substring(0,10);
-        final period=rows.where((r)=>(r['date'] as String).compareTo(first)>=0&&(r['date'] as String).compareTo(last)<=0).toList();
-        final totals=<String,int>{};for(final r in period){totals.update(r['currency'] as String,(v)=>v+(r['amount_minor'] as int),ifAbsent:()=>r['amount_minor'] as int);}
+      body:tab==1&&repo is SqliteRepository?WalletDashboard(repo,manage:()=>manage('wallets'),openExpense:(r)=>edit(r)):SafeArea(child:FutureBuilder<HomeDashboardData>(future:dashboard,builder:(ctx,s){
+        if(s.connectionState!=ConnectionState.done)return const Center(child:CircularProgressIndicator());
+        if(s.hasError)return Center(child:Padding(padding:const EdgeInsets.all(24),child:Column(mainAxisSize:MainAxisSize.min,children:[Text('Could not load dashboard: ${s.error}',textAlign:TextAlign.center),const SizedBox(height:12),FilledButton(onPressed:refresh,child:const Text('Retry'))])));
+        if(!s.hasData)return const SizedBox.shrink();
+        final data=s.data!,currency=data.selectCurrency(dashboardCurrency),period=data.expenses;
         final filtered=period.where((r)=>filter.matches(r)&&r.values.join(' ').toLowerCase().contains(search.toLowerCase())).toList();
-        return RefreshIndicator(onRefresh:()async{refresh();await expenseRows;},child:ListView(padding:const EdgeInsets.fromLTRB(20,4,20,24),children:[
-          SegmentedButton<String>(segments:const [ButtonSegment(value:'personal',label:Text('Personal')),ButtonSegment(value:'work',label:Text('Work')),ButtonSegment(value:'all',label:Text('All'))],selected:{workspace},onSelectionChanged:(v)=>setState((){workspace=v.first;search='';filter=const ExpenseFilter();expenseRows=loadExpenses();})),
-          const SizedBox(height:22),
-          if(repo is SqliteRepository)FutureBuilder<List<Map<String,Object?>>>(future:repo.db.rawQuery('SELECT currency,SUM(balance_minor) AS total FROM wallets WHERE excluded=0 GROUP BY currency ORDER BY currency'),builder:(context,b){
-            return Column(children:[Row(mainAxisAlignment:MainAxisAlignment.center,children:[const Text('All included wallet balances'),IconButton(onPressed:()=>setState(()=>hideBalance=!hideBalance),tooltip:'Hide balance',icon:Icon(hideBalance?Icons.visibility_off:Icons.visibility_outlined,size:18))]),if(b.hasError)const Text('Balance unavailable')else if(!b.hasData)const LinearProgressIndicator()else if(b.data!.isEmpty)Text('No wallets',style:Theme.of(context).textTheme.headlineMedium)else for(final r in b.data!)Text(hideBalance?'••••':'${r['currency']} ${money(r['total'] as int)}',style:Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight:FontWeight.w800,letterSpacing:-1))]);}),
-          const SizedBox(height:10),Row(mainAxisAlignment:MainAxisAlignment.center,children:[IconButton(onPressed:()=>setState(()=>month=DateTime(month.year,month.month-1)),icon:const Icon(Icons.chevron_left)),Text(MaterialLocalizations.of(context).formatMonthYear(month),style:Theme.of(context).textTheme.titleMedium),IconButton(onPressed:()=>setState(()=>month=DateTime(month.year,month.month+1)),icon:const Icon(Icons.chevron_right))]),
-          Row(crossAxisAlignment:CrossAxisAlignment.start,children:[
-            Expanded(child:_metric('Recorded expenses',Icons.arrow_upward,cs.error,totals.entries.map((e)=>'${e.key} ${money(e.value)}').toList())),
-            const SizedBox(width:10),Expanded(child:repo is SqliteRepository?FutureBuilder<List<Map<String,Object?>>>(future:repo.db.rawQuery("SELECT w.currency,SUM(f.amount_minor) AS amount FROM wallet_funds f JOIN wallets w ON w.id=f.wallet_id WHERE substr(f.date,1,10)>=? AND substr(f.date,1,10)<=? GROUP BY w.currency",[first,last]),builder:(c,f)=>_metric('All wallet credits',Icons.arrow_downward,cs.secondary,(f.data??[]).map((r)=>'${r['currency']} ${money(r['amount'] as int)}').toList())):_metric('Records',Icons.receipt_long,cs.secondary,['${period.length}']))
-          ]),
-          const SizedBox(height:22),Row(mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[IvyAction(Icons.calendar_month,'Planner',()=>openPlanner(daily:true)),IvyAction(Icons.donut_large,'Analytics',analytics),IvyAction(Icons.track_changes,'Budgets',()=>manage('budgets')),IvyAction(Icons.grid_view,'More',more)]),
-          const SizedBox(height:24),
-          if(intelligence!=null)Card(child:ListTile(leading:Icon(Icons.today,color:cs.primary),title:const Text('Daily spending plan'),subtitle:const Text('Upcoming payments and daily allowance'),trailing:const Icon(Icons.chevron_right),onTap:()=>openPlanner(daily:true))),
-          const SizedBox(height:16),Row(children:[Text('Transactions',style:Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight:FontWeight.bold)),const Spacer(),if(repo is SqliteRepository)IconButton(tooltip:'Filters',icon:Badge(isLabelVisible:filter.count>0,label:Text('${filter.count}'),child:const Icon(Icons.tune)),onPressed:()async{final result=await pickExpenseFilter(context,repo,filter);if(result!=null&&mounted)setState(()=>filter=result);})]),
-          IvyField(TextField(key:ValueKey(workspace),onTapOutside:(_)=>FocusManager.instance.primaryFocus?.unfocus(),onChanged:(v)=>setState(()=>search=v),decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Search transactions'))),
+        final visible=showAllTransactions||search.isNotEmpty||filter.count>0?filtered:filtered.take(5).toList();
+        return RefreshIndicator(onRefresh:()async{refresh();await dashboard;},child:ListView(
+          physics:const AlwaysScrollableScrollPhysics(),padding:const EdgeInsets.fromLTRB(16,3,16,24),children:[
+          SegmentedButton<String>(
+            showSelectedIcon:false,
+            style:ButtonStyle(
+              visualDensity:VisualDensity.compact,
+              backgroundColor:WidgetStateProperty.resolveWith((states)=>states.contains(WidgetState.selected)?cs.primary.withOpacity(.16):cs.surface),
+              foregroundColor:WidgetStateProperty.resolveWith((states)=>states.contains(WidgetState.selected)?cs.primary:cs.onSurfaceVariant),
+              side:WidgetStatePropertyAll(BorderSide(color:cs.outlineVariant.withOpacity(.6))),
+            ),
+            segments:const [ButtonSegment(value:'personal',label:Text('Personal')),ButtonSegment(value:'work',label:Text('Work')),ButtonSegment(value:'all',label:Text('All'))],
+            selected:{workspace},onSelectionChanged:(v)=>setState((){workspace=v.first;search='';filter=const ExpenseFilter();showAllTransactions=false;dashboard=loadDashboard();})),
+          const SizedBox(height:12),
+          HomeDashboardOverview(
+            data:data,currency:currency,hidden:hideBalance,
+            onCurrency:(v)=>setState(()=>dashboardCurrency=v),
+            onVisibility:()=>setState(()=>hideBalance=!hideBalance),
+            onWallets:viewWallets,onOpenWallet:openWallet,
+            onExpense:()=>edit(),onScan:()=>edit(null,true),
+            onTransfer:()=>manage('transfers'),
+            onPlanner:()=>openPlanner(daily:true,currency:currency),
+            onAnalytics:analytics,onBudgets:()=>manage('budgets'),onMore:more,
+            onPrevious:()=>changeMonth(-1),onNext:()=>changeMonth(1),
+          ),
           const SizedBox(height:8),
-          if(filtered.isEmpty)const Padding(padding:EdgeInsets.all(20),child:Center(child:Text('No transactions for this period.'))),
-          for(int i=0;i<filtered.length;i++)...[
-            if(i==0||filtered[i]['date']!=filtered[i-1]['date'])Padding(padding:const EdgeInsets.only(top:14,bottom:6),child:Text('${filtered[i]['date']}',style:Theme.of(context).textTheme.labelMedium)),
-            ListTile(contentPadding:const EdgeInsets.symmetric(vertical:3),leading:CircleAvatar(backgroundColor:cs.primary.withOpacity(.14),child:Icon(_expenseIcon(filtered[i]['category'].toString()),color:cs.primary)),title:Text('${filtered[i]['description']}',maxLines:1,overflow:TextOverflow.ellipsis),subtitle:Text("${filtered[i]['category']} · ${filtered[i]['workspace']} · ${filtered[i]['wallet']??filtered[i]['source']}",maxLines:2,overflow:TextOverflow.ellipsis),trailing:Text('−${filtered[i]['currency']} ${money(filtered[i]['amount_minor'] as int)}',style:TextStyle(fontWeight:FontWeight.w600,color:cs.error)),onTap:()=>edit(filtered[i]))
-          ]
+          Row(children:[Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+            Text('Transactions',style:Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight:FontWeight.w800)),
+            Text(MaterialLocalizations.of(context).formatMonthYear(data.month),style:Theme.of(context).textTheme.bodySmall?.copyWith(color:cs.onSurfaceVariant))
+          ])),if(repo is SqliteRepository)IconButton(tooltip:'Filters',icon:Badge(isLabelVisible:filter.count>0,label:Text('${filter.count}'),child:const Icon(Icons.tune)),onPressed:()async{final result=await pickExpenseFilter(context,repo,filter);if(result!=null&&mounted)setState(()=>filter=result);})]),
+          IvyField(TextField(key:ValueKey(workspace),onTapOutside:(_)=>FocusManager.instance.primaryFocus?.unfocus(),onChanged:(v)=>setState(()=>search=v),decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Search transactions'))),
+          if(filtered.isEmpty)Card(child:Padding(padding:const EdgeInsets.all(18),child:Column(children:[
+            Icon(Icons.receipt_long_outlined,color:cs.onSurfaceVariant,size:30),const SizedBox(height:10),
+            const Text('No transactions for this period.'),
+            if(filter.count==0&&search.isEmpty)TextButton(onPressed:()=>edit(),child:const Text('Add expense'))
+          ]))),
+          for(int i=0;i<visible.length;i++)...[
+            if(i==0||visible[i]['date']!=visible[i-1]['date'])Padding(padding:const EdgeInsets.only(top:10,bottom:3),child:Text('${visible[i]['date']}',style:Theme.of(context).textTheme.labelMedium?.copyWith(color:cs.onSurfaceVariant))),
+            _transactionTile(context,visible[i])
+          ],
+          if(filtered.length>5&&search.isEmpty&&filter.count==0)TextButton.icon(
+            onPressed:()=>setState(()=>showAllTransactions=!showAllTransactions),
+            icon:Icon(showAllTransactions?Icons.expand_less:Icons.expand_more),
+            label:Text(showAllTransactions?'Show fewer':'Show all ${filtered.length} transactions'))
         ]));
       })));
   }
+  Widget _transactionTile(BuildContext context,Map<String,Object?> row){
+    final cs=Theme.of(context).colorScheme,t=Theme.of(context).textTheme;
+    final tone=_expenseTone(row['category'].toString(),cs);
+    return Card(margin:const EdgeInsets.symmetric(vertical:3),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(16)),child:InkWell(
+      borderRadius:BorderRadius.circular(16),onTap:()=>edit(row),
+      child:Padding(padding:const EdgeInsets.symmetric(horizontal:10,vertical:11),child:Row(children:[
+        Container(width:40,height:40,decoration:BoxDecoration(color:tone.withOpacity(.13),borderRadius:BorderRadius.circular(13)),child:Icon(_expenseIcon(row['category'].toString()),color:tone,size:21)),
+        const SizedBox(width:10),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Text('${row['description']}',style:t.titleSmall?.copyWith(fontWeight:FontWeight.w700),maxLines:2,overflow:TextOverflow.ellipsis),
+          Text("${row['category']} · ${row['wallet']??row['source']}",style:t.bodySmall?.copyWith(color:cs.onSurfaceVariant),maxLines:2,overflow:TextOverflow.ellipsis)
+        ])),
+        const SizedBox(width:8),
+        Flexible(child:Column(crossAxisAlignment:CrossAxisAlignment.end,children:[
+          Text(hideBalance?'••••':'−${dashboardAmount(context,row['amount_minor'] as int)}',style:t.titleSmall?.copyWith(fontWeight:FontWeight.bold),textAlign:TextAlign.end),
+          Text('${row['currency']} · ${row['workspace']}',style:t.labelSmall?.copyWith(color:cs.onSurfaceVariant),textAlign:TextAlign.end)
+        ])),
+      ]))));
+  }
+  Color _expenseTone(String category,ColorScheme cs){
+    final c=category.toLowerCase();
+    if(c.contains('food'))return const Color(0xffd18c39);
+    if(c.contains('transport'))return const Color(0xff4294e9);
+    if(c.contains('health'))return cs.error;
+    if(c.contains('material')||c.contains('equipment'))return cs.secondary;
+    return cs.primary;
+  }
+
   Widget _nav(IconData icon,String title,int index){final cs=Theme.of(context).colorScheme;return InkWell(borderRadius:BorderRadius.circular(18),onTap:(){FocusManager.instance.primaryFocus?.unfocus();setState(()=>tab=index);if(index==0)refresh();},child:Padding(padding:const EdgeInsets.symmetric(horizontal:22,vertical:7),child:Column(mainAxisSize:MainAxisSize.min,children:[Icon(icon,color:tab==index?cs.primary:cs.onSurfaceVariant,size:26),Text(title,style:TextStyle(color:tab==index?cs.primary:cs.onSurfaceVariant,fontWeight:tab==index?FontWeight.bold:FontWeight.normal))])));}
-  Widget _metric(String label,IconData icon,Color color,List<String> values)=>Container(padding:const EdgeInsets.all(14),decoration:BoxDecoration(color:color.withOpacity(.10),borderRadius:BorderRadius.circular(22)),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Icon(icon,color:color),const SizedBox(height:8),Text(label,style:Theme.of(context).textTheme.labelMedium),const SizedBox(height:6),if(values.isEmpty)Text('0.00',style:TextStyle(color:color,fontWeight:FontWeight.w700))else for(final v in values)Text(hideBalance?'••••':v,style:TextStyle(color:color,fontSize:17,fontWeight:FontWeight.w700))]));
   IconData _expenseIcon(String category){final c=category.toLowerCase();if(c.contains('food'))return Icons.restaurant;if(c.contains('transport'))return Icons.directions_car;if(c.contains('bill'))return Icons.receipt_long;if(c.contains('shopping'))return Icons.shopping_bag_outlined;if(c.contains('health'))return Icons.favorite_border;if(c.contains('material')||c.contains('equipment'))return Icons.construction;return Icons.payments_outlined;}
 
 }
