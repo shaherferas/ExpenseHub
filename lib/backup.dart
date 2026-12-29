@@ -1,3 +1,4 @@
+import 'monthly_budget.dart';
 import 'assistant_snapshot.dart';
 import 'dart:convert';
 import 'dart:io';
@@ -113,7 +114,8 @@ class _BackupPageState extends State<BackupPage>{
     for(final e in columns.entries){selected[e.key]=await tx.query(e.key,columns:e.value);}
     return selected;
    });
-   final snapshot=buildLifeHubSnapshot(source,scope,DateTime.now().toUtc().toIso8601String());
+   final now=DateTime.now();final snapshot=buildLifeHubSnapshot(source,scope,now.toUtc().toIso8601String());
+   snapshot['monthly_budget']=await currentMonthlyBudgetProjections(widget.repo,now,scope:scope);
    final bytes=await compute(encryptBackup,{'payload':jsonEncode(snapshot),'password':pass});
    if(bytes.length>maxBackupBytes)throw const FormatException('Summary exceeds the file limit.');
    final path=await FilePicker.platform.saveFile(dialogTitle:'Save LifeHub summary',fileName:'ExpenseHub-LifeHub-$scope.lhfinance',type:FileType.custom,allowedExtensions:['lhfinance'],bytes:bytes);

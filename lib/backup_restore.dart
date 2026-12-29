@@ -96,7 +96,7 @@ Future<({int expenses,int wallets,int files})> restoreExpenseBackup(
   onProgress?.call('Restoring database…');
   await db.transaction((tx)async{
    for(final name in backupTables.reversed){await tx.delete(name);}
-   for(final name in backupTables){for(final row in tables[name]!){await tx.insert(name,row);}}
+   for(final name in backupTables){for(final row in tables[name]!){if(name=='preferences'&&row['key']=='monthly_budget_projection_v1')continue;await tx.insert(name,row);}}
    final fk=await tx.rawQuery('PRAGMA foreign_key_check');
    if(fk.isNotEmpty)throw const FormatException('Backup contains invalid references.');
   });

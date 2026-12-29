@@ -215,3 +215,29 @@ List<MonthlyBudgetAlert> monthlyBudgetAlerts(MonthlyBudgetSnapshot b,DateTime to
   check('All categories','Monthly','total:month:${budgetMonth(b.month)}',b.total);
   return result;
 }
+
+/// Read-only, minimal projection shared with LifeHub/AssistantHub. No raw
+/// expense rows, wallet IDs, contacts or receipt paths are exported.
+Map<String,Object?> monthlyBudgetProjection(MonthlyBudgetSnapshot b,DateTime at){
+  Map<String,Object?> amounts(BudgetAmounts v)=>{'amount_minor':v.limit,'spent_minor':v.spent,'pending_minor':v.pending,'missing':v.missing,'missing_pending':v.missingPending};
+  return {
+    'workspace':b.workspace,'month':budgetMonth(b.month),'currency':b.currency,'generated_at':at.toUtc().toIso8601String(),'week_start':b.weekStart,'warning_percent':b.warning,
+    ...amounts(b.total),'unallocated_minor':b.unallocated,
+    'categories':[
+      for(final c in b.categories){'name':c.category,'allocation':c.allocation,...amounts(BudgetAmounts(limit:c.amount,spent:c.between(b.first,b.last).spent,pending:c.between(b.first,b.last).pending,missing:c.between(b.first,b.last).missing,missingPending:c.between(b.first,b.last).missingPending))}
+    ],
+    'days':[
+      for(var i=1;i<=DateTime(b.month.year,b.month.month+1,0).day;i++)
+        {'date':planDate(DateTime(b.month.year,b.month.month,i)),'kind':b.kind(DateTime(b.month.year,b.month.month,i)),...amounts(b.day(DateTime(b.month.year,b.month.month,i)))}
+    ],
+  };
+}
+Future<List<Map<String,Object?>>> currentMonthlyBudgetProjections(SqliteRepository repo,DateTime at,{String scope='all'})async{
+  final service=MonthlyBudgetService(repo),out=<Map<String,Object?>>[];
+  for(final workspace in ['personal','work']){
+    if(scope!='all'&&scope!=workspace)continue;
+    final b=await service.load(workspace,at);
+    if(b!=null&&b.categories.isNotEmpty)out.add(monthlyBudgetProjection(b,at));
+  }
+  return out;
+}

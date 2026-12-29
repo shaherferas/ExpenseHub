@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'monthly_budget.dart';
 import 'dart:async';
 import 'package:flutter/services.dart';
@@ -116,19 +117,24 @@ class IntelligenceEngine {
       await publish('$prefix:${b['id']}:${b['start_date']}:${b['end_date']}:${b['amount_minor']}:$percent', label,
         '${b['name']} (${b['workspace']}): $rate% of limit recorded. ${b['currency']} ${stat.spent.toStringAsFixed(2)} / ${limit.toStringAsFixed(2)}.${stat.missing>0 ? ' ${stat.missing} expenses lack exchange rates; actual usage may be higher.' : ''}');
     }
-    if (await preference('smart_budget_alerts') != '0') {
+    final projections=<Map<String,Object?>>[];
+    final service=MonthlyBudgetService(repo);
+    final budgetAlerts=await preference('smart_budget_alerts')!='0';
+    if (budgetAlerts) {
       for (final b in budgets) {
         final stat = await getUsage(b);
         final limit = (b['amount_minor'] as int)/100;
         if (stat.spent >= limit) { await budgetAlert(b,100,'budget','Budget limit reached'); }
         else { await budgetAlert(b,80,'budget','Budget warning'); }
       }
-      final service=MonthlyBudgetService(repo);
-      for(final scope in ['personal','work']){
-        final monthly=await service.load(scope,now);
-        if(monthly!=null){for(final alert in monthlyBudgetAlerts(monthly,now)){await publish(alert.key,alert.title,alert.body);}}
-      }
     }
+    for(final scope in ['personal','work']){
+      final monthly=await service.load(scope,now);
+      if(monthly==null||monthly.categories.isEmpty)continue;
+      projections.add(monthlyBudgetProjection(monthly,now));
+      if(budgetAlerts){for(final alert in monthlyBudgetAlerts(monthly,now)){await publish(alert.key,alert.title,alert.body);}}
+    }
+    await setPreference('monthly_budget_projection_v1',jsonEncode(projections));
     await checkPlanner(now);
     final rules = await db.query('automation_rules', where: 'enabled=1', orderBy: 'id');
     for (final r in rules) {

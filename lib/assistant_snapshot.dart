@@ -1,7 +1,10 @@
+import 'monthly_budget.dart';
 import 'dart:convert';
 import 'store.dart';
 
-Future<String> expenseAssistantSnapshot(SqliteRepository repo) async =>repo.db.transaction((tx)async{
+Future<String> expenseAssistantSnapshot(SqliteRepository repo) async {
+  final monthly=await currentMonthlyBudgetProjections(repo,DateTime.now());
+  return repo.db.transaction((tx)async{
   final columns=<String,List<String>>{
     'expenses':['id','workspace','amount_minor','currency','category','project','date','wallet_id','person_id','vendor_id'],
     'wallets':['id','name','currency','balance_minor','company_id'],
@@ -21,5 +24,7 @@ Future<String> expenseAssistantSnapshot(SqliteRepository repo) async =>repo.db.t
     records[entry.key]=await tx.query(entry.key,columns:entry.value,
       where:entry.key=='expenses'?"owner_id='local'":entry.key=='planned_transactions'?'enabled=1':null);
   }
+  records['monthly_budget_summary']=monthly;
   return jsonEncode({'format':'HubGraph.snapshot','version':1,'source':'expensehub','generatedAt':DateTime.now().toUtc().toIso8601String(),'records':records});
 });
+}

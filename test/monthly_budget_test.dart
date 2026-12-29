@@ -61,8 +61,13 @@ void main(){
       expect(b.day(today).afterPlans,-600);
       expect(b.other(b.first,b.last).spent,200);
       expect(monthlyBudgetAlerts(b,today).any((a)=>a.title=='Daily budget exceeded'&&a.body.startsWith('Food')),true);
+      final projection=monthlyBudgetProjection(b,today);
+      expect(projection['amount_minor'],62000);
+      expect((projection['days'] as List).first['amount_minor'],2000);
+      expect((projection['days'] as List).first['missing'],1);
       final engine=IntelligenceEngine(repo);
       await engine.check(now:today);
+      expect((jsonDecode((await db.query('preferences',where:"key='monthly_budget_projection_v1'")).single['value'] as String) as List).single['workspace'],'personal');
       final first=(await db.query('smart_notifications')).where((r)=>(r['event_key'] as String).startsWith('monthly-budget:')).length;
       expect(first,greaterThan(0));
       await engine.check(now:today);

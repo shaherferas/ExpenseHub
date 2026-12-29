@@ -174,6 +174,23 @@ class LifeHubProvider : ContentProvider() {
                     arrays.getValue(kind).put(row)
                 }
             }
+            // The Flutter budget engine publishes exact converted, aggregated
+            // allowances on each unlocked refresh. Keep the approved workspace
+            // boundary and never share another workspace's cached summary.
+            val budgets = JSONArray()
+            try {
+                db.rawQuery("SELECT value FROM preferences WHERE key='monthly_budget_projection_v1'", null).use { cur ->
+                    if (cur.moveToFirst()) {
+                        val source=JSONArray(cur.getString(0))
+                        for (i in 0 until source.length()) {
+                            val row=source.getJSONObject(i)
+                            val ws=row.optString("workspace")
+                            if (ws in listOf("personal","work") && (scope=="all" || scope==ws)) budgets.put(row)
+                        }
+                    }
+                }
+            } catch (_: Exception) { /* Older app / no cached projection yet. */ }
+            result.put("monthly_budget",budgets)
         }
         for ((key,value) in arrays) result.put(key,value)
         return result
