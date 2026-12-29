@@ -40,16 +40,16 @@ class PlannerService {
     if(name.trim().isEmpty||threshold<0||threshold>999999999999)throw StateError('Enter a name and a valid alert limit.');
     await db.transaction((tx)async{if((await tx.query('currencies',where:'code=?',whereArgs:[currency])).isEmpty)throw StateError('Choose an existing currency.');final id=await tx.insert('wallets',{'name':name.trim(),'currency':currency,'balance_minor':0,'details':'Pocket money','color':0xff17665e});await tx.insert('pocket_money',{'wallet_id':id,'threshold_minor':threshold,'enabled':1});});
   }
-  Future<void> savePlan(Map<String,Object?> value,{int? id})async{
+  Future<int> savePlan(Map<String,Object?> value,{int? id})async{
     final due=validPlanDate(value['due_date'] as String);if(due==null)throw StateError('Choose a valid date.');
     final amount=value['amount_minor'] as int;positive(amount);
     if(!repeats.contains(value['recurrence'])||!['spend','receive'].contains(value['direction'])||!['work','personal'].contains(value['workspace'])||(value['name'] as String).trim().isEmpty|| (value['reminder_days'] as int)<0||(value['reminder_days'] as int)>30)throw StateError('Invalid plan.');
-    await db.transaction((tx)async{
+    return db.transaction<int>((tx)async{
       final w=await wallet(tx,value['wallet_id'] as int,currency:value['currency'] as String);
       if(value['direction']=='spend'&&(await tx.query('expense_types',where:'workspace=? AND name=?',whereArgs:[value['workspace'],value['category']])).isEmpty)throw StateError('Select an existing expense type.');
       final data={...value,'currency':w['currency']};
-      if(id==null){await tx.insert('planned_transactions',data);}
-      else{final done=await tx.query('planned_history',where:'plan_id=? AND due_date=?',whereArgs:[id,value['due_date']]);if(done.isNotEmpty)throw StateError('This occurrence was already resolved. Choose another due date.');final count=await tx.update('planned_transactions',data,where:'id=?',whereArgs:[id]);if(count!=1)throw StateError('Plan no longer exists.');}
+      if(id==null){return tx.insert('planned_transactions',data);}
+      else{final done=await tx.query('planned_history',where:'plan_id=? AND due_date=?',whereArgs:[id,value['due_date']]);if(done.isNotEmpty)throw StateError('This occurrence was already resolved. Choose another due date.');final count=await tx.update('planned_transactions',data,where:'id=?',whereArgs:[id]);if(count!=1)throw StateError('Plan no longer exists.');return id;}
     });
   }
   /// Record or skip exactly one occurrence; update balance and history atomically.

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'ivy_theme.dart';
 import 'package:flutter/services.dart';
 
 class LifeHubSharingPage extends StatefulWidget {
@@ -74,11 +75,11 @@ class _LifeHubSharingPageState extends State<LifeHubSharingPage> {
         const SizedBox(height: 20),
         if (!installed) const ListTile(leading: Icon(Icons.info_outline),
           title: Text('Install the updated LifeHub app first')),
-        DropdownButtonFormField<String>(initialValue: _scope, decoration: const InputDecoration(labelText: 'Data scope'),
+        IvyField(DropdownButtonFormField<String>(isExpanded:true,initialValue: _scope, decoration: const InputDecoration(labelText: 'Data scope'),
           items: const [DropdownMenuItem(value: 'personal', child: Text('Personal only')),
             DropdownMenuItem(value: 'work', child: Text('Work only')),
             DropdownMenuItem(value: 'all', child: Text('Personal and work'))],
-          onChanged: _busy ? null : (v) { if (v != null) setState(() => _scope = v); }),
+          onChanged: _busy ? null : (v) { if (v != null) setState(() => _scope = v); })),
         const SizedBox(height: 12),
         FilledButton.icon(onPressed: installed && !_busy ? _configure : null, icon: const Icon(Icons.link),
           label: Text(enabled ? 'Update sharing permission' : 'Authorize LifeHub')),

@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'monthly_budget.dart';
 import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:sqflite/sqflite.dart';
@@ -28,6 +30,13 @@ String? reminderOccurrence(String kind, int day, DateTime now) {
 /// Device notifications contain no financial details, even on a locked screen.
 class SmartDeviceAlerts {
   static const _channel = MethodChannel('expensehub/smart_notifications');
+  static set onTap(void Function()? callback){
+    _channel.setMethodCallHandler(callback==null?null:(call)async{if(call.method=='alertTapped')callback();});
+  }
+  static Future<String?> takeAlert() async {
+    try{return await _channel.invokeMethod<String>('takeAlert');}
+    on PlatformException{return null;}on MissingPluginException{return null;}
+  }
   static Future<bool> request() async {
     try { return await _channel.invokeMethod<bool>('request') ?? false; }
     on PlatformException { return false; } on MissingPluginException { return false; }
@@ -108,7 +117,10 @@ class IntelligenceEngine {
       await publish('$prefix:${b['id']}:${b['start_date']}:${b['end_date']}:${b['amount_minor']}:$percent', label,
         '${b['name']} (${b['workspace']}): $rate% of limit recorded. ${b['currency']} ${stat.spent.toStringAsFixed(2)} / ${limit.toStringAsFixed(2)}.${stat.missing>0 ? ' ${stat.missing} expenses lack exchange rates; actual usage may be higher.' : ''}');
     }
-    if (await preference('smart_budget_alerts') != '0') {
+    final projections=<Map<String,Object?>>[];
+    final service=MonthlyBudgetService(repo);
+    final budgetAlerts=await preference('smart_budget_alerts')!='0';
+    if (budgetAlerts) {
       for (final b in budgets) {
         final stat = await getUsage(b);
         final limit = (b['amount_minor'] as int)/100;
@@ -116,6 +128,13 @@ class IntelligenceEngine {
         else { await budgetAlert(b,80,'budget','Budget warning'); }
       }
     }
+    for(final scope in ['personal','work']){
+      final monthly=await service.load(scope,now);
+      if(monthly==null||monthly.categories.isEmpty)continue;
+      projections.add(monthlyBudgetProjection(monthly,now));
+      if(budgetAlerts){for(final alert in monthlyBudgetAlerts(monthly,now)){await publish(alert.key,alert.title,alert.body);}}
+    }
+    await setPreference('monthly_budget_projection_v1',jsonEncode(projections));
     await checkPlanner(now);
     final rules = await db.query('automation_rules', where: 'enabled=1', orderBy: 'id');
     for (final r in rules) {
@@ -203,6 +222,13 @@ class IntelligenceEngine {
       final rows = await db.query('budgets',where:'workspace=? AND start_date<=? AND end_date>=?',whereArgs:[workspace,today,today]);
       final out = <String>[];
       for (final b in rows) { final u = await usage(b,today); out.add('${b['name']}: ${b['currency']} ${u.spent.toStringAsFixed(2)} / ${smartMoney(b['amount_minor'] as int)}${u.missing>0?' (${u.missing} ${arabic?'أسعار صرف مفقودة':'missing exchange rates'})':''}'); }
+      final monthly=await MonthlyBudgetService(repo).load(workspace,DateTime.parse(today));
+      if(monthly!=null&&monthly.categories.isNotEmpty){
+        final day=monthly.day(DateTime.parse(today)),week=monthly.weekAmounts(DateTime.parse(today)),total=monthly.total;
+        out.add('Monthly category budget: ${monthly.currency} ${smartMoney(total.spent)} / ${smartMoney(total.limit)}; remaining ${smartMoney(total.remaining)}.');
+        out.add('Today remaining: ${smartMoney(day.remaining)}; week remaining: ${smartMoney(week.remaining)}; month after pending payments: ${smartMoney(total.afterPlans)}.');
+        if(!total.complete)out.add('Some records lack exchange rates; these totals are incomplete.');
+      }
       return '${arabic?'الميزانيات الحالية':'Active budgets'} · $scope\n${lines(out)}';
     }
     if (intent == 'recent') {

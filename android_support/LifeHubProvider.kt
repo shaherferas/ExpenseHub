@@ -64,16 +64,50 @@ class LifeHubProvider : ContentProvider() {
     override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = throw UnsupportedOperationException()
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
-        if (mode != "r" || uri.path != "/finance/v2") throw FileNotFoundException("Unsupported path")
+        if (mode != "r") throw FileNotFoundException("Unsupported mode")
         val c = context ?: throw FileNotFoundException("Unavailable")
         val scope = LifeHubSharing.authorizedScope(c, callingPackage, Binder.getCallingUid())
-        val data = snapshot(c, scope).toString().toByteArray(Charsets.UTF_8)
+        val data = when {
+            uri.path == "/finance/v2" -> snapshot(c, scope)
+            uri.pathSegments.size == 3 && uri.pathSegments[0] == "schedule" && uri.pathSegments[1] == "v1" ->
+                scheduleRequest(c, scope, uri.pathSegments[2])
+            else -> throw FileNotFoundException("Unsupported path")
+        }.toString().toByteArray(Charsets.UTF_8)
         if (data.size > 4 * 1024 * 1024) throw FileNotFoundException("Summary exceeds the sync limit")
         val pipe = ParcelFileDescriptor.createPipe()
         thread(name="lifehub-projection", isDaemon=true) {
             try { ParcelFileDescriptor.AutoCloseOutputStream(pipe[1]).use { it.write(data) } } catch (_: Exception) {}
         }
         return pipe[0]
+    }
+
+    /** Only an explicitly requested, scoped occurrence can be read by LifeHub. */
+    private fun scheduleRequest(c: Context, scope: String, token: String): JSONObject {
+        require(token.matches(Regex("^[0-9a-f-]{36}$")))
+        val path=c.getDatabasePath("expensehub.db")
+        SQLiteDatabase.openDatabase(path.path,null,SQLiteDatabase.OPEN_READONLY).use { db ->
+            val raw=db.rawQuery("SELECT key FROM preferences WHERE value=? AND key LIKE 'lifehub_schedule:%' LIMIT 1",arrayOf(token)).use {
+                if(it.moveToFirst())it.getString(0) else throw FileNotFoundException("No requested link")
+            }
+            require(raw.startsWith("lifehub_schedule:"))
+            val ref=JSONArray(raw.removePrefix("lifehub_schedule:"))
+            require(ref.length()==4)
+            val kind=ref.getString(0);val id=ref.getString(1);val day=ref.getString(2);val workspace=ref.getString(3)
+            require(workspace in listOf("personal","work") && (scope=="all" || scope==workspace))
+            require(day.matches(Regex("^\\d{4}-\\d{2}-\\d{2}$")))
+            val sql=when(kind) {
+                "plan" -> "SELECT name,direction FROM planned_transactions WHERE id=? AND due_date=? AND workspace=? UNION ALL SELECT h.name,h.direction FROM planned_history h JOIN planned_transactions p ON p.id=h.plan_id WHERE h.plan_id=? AND h.due_date=? AND p.workspace=? LIMIT 1"
+                "expense" -> "SELECT description,'spend' FROM expenses WHERE id=? AND date=? AND workspace=? AND owner_id='local'"
+                else -> throw FileNotFoundException("Invalid link")
+            }
+            val args=if(kind=="plan")arrayOf(id,day,workspace,id,day,workspace) else arrayOf(id,day,workspace)
+            db.rawQuery(sql,args).use {
+                if(!it.moveToFirst())throw FileNotFoundException("The expense occurrence has changed or was removed")
+                return JSONObject().put("format","ExpenseHub.schedule").put("version",1).put("token",token)
+                    .put("kind",kind).put("title",it.getString(0).take(1000)).put("direction",it.getString(1))
+                    .put("day",day).put("scope",workspace)
+            }
+        }
     }
 
     private fun snapshot(c: Context, scope: String): JSONObject {
@@ -140,6 +174,23 @@ class LifeHubProvider : ContentProvider() {
                     arrays.getValue(kind).put(row)
                 }
             }
+            // The Flutter budget engine publishes exact converted, aggregated
+            // allowances on each unlocked refresh. Keep the approved workspace
+            // boundary and never share another workspace's cached summary.
+            val budgets = JSONArray()
+            try {
+                db.rawQuery("SELECT value FROM preferences WHERE key='monthly_budget_projection_v1'", null).use { cur ->
+                    if (cur.moveToFirst()) {
+                        val source=JSONArray(cur.getString(0))
+                        for (i in 0 until source.length()) {
+                            val row=source.getJSONObject(i)
+                            val ws=row.optString("workspace")
+                            if (ws in listOf("personal","work") && (scope=="all" || scope==ws)) budgets.put(row)
+                        }
+                    }
+                }
+            } catch (_: Exception) { /* Older app / no cached projection yet. */ }
+            result.put("monthly_budget",budgets)
         }
         for ((key,value) in arrays) result.put(key,value)
         return result

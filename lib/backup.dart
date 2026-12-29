@@ -1,3 +1,4 @@
+import 'monthly_budget.dart';
 import 'assistant_snapshot.dart';
 import 'dart:convert';
 import 'dart:io';
@@ -7,6 +8,7 @@ import 'package:cryptography/cryptography.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'ivy_theme.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'store.dart';
@@ -42,10 +44,10 @@ class _BackupPageState extends State<BackupPage>{
  void update(String s){if(mounted)setState(()=>status=s);}
  Future<String?> password(bool exporting) async {
   String first='',second='';String? error;
-  return showDialog<String>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,local)=>AlertDialog(title:Text(exporting?'Protect your backup':'Unlock backup'),content:Column(mainAxisSize:MainAxisSize.min,children:[
+  return showDialog<String>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,local)=>AlertDialog(scrollable:true,title:Text(exporting?'Protect your backup':'Unlock backup'),content:Column(mainAxisSize:MainAxisSize.min,children:[
    const Text('This is a separate backup password. Keep it safe; it cannot be recovered.'),
-   TextField(onTapOutside:(_)=>FocusManager.instance.primaryFocus?.unfocus(),obscureText:true,onChanged:(v)=>first=v,decoration:const InputDecoration(labelText:'Backup password')),
-   if(exporting)TextField(onTapOutside:(_)=>FocusManager.instance.primaryFocus?.unfocus(),obscureText:true,onChanged:(v)=>second=v,decoration:const InputDecoration(labelText:'Confirm password')),
+   IvyField(TextField(onTapOutside:(_)=>FocusManager.instance.primaryFocus?.unfocus(),obscureText:true,onChanged:(v)=>first=v,decoration:const InputDecoration(labelText:'Backup password'))),
+   if(exporting)IvyField(TextField(onTapOutside:(_)=>FocusManager.instance.primaryFocus?.unfocus(),obscureText:true,onChanged:(v)=>second=v,decoration:const InputDecoration(labelText:'Confirm password'))),
    if(error!=null)Text(error!,style:TextStyle(color:Theme.of(ctx).colorScheme.error))
   ]),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),FilledButton(onPressed:(){if(first.isEmpty||(exporting&&(first.length<8||first!=second))){local(()=>error='Use at least 8 characters and matching passwords.');return;}Navigator.pop(ctx,first);},child:const Text('Continue'))])));
  }
@@ -70,7 +72,7 @@ class _BackupPageState extends State<BackupPage>{
    for(final e in tables['expenses']!){final ids=<String>[];for(final path in (jsonDecode(e['attachments'] as String) as List)){ids.add(await add(path as String));}e['attachments']=jsonEncode(ids);}
    for(final w in tables['wallets']!){final cover=w['cover'] as String?;if(cover!=null)w['cover']=await add(cover);}
    update('Encrypting backup…');
-   final payload=jsonEncode({'format':'ExpenseHub.data','schema':10,'created':DateTime.now().toUtc().toIso8601String(),'tables':tables,'files':files});
+   final payload=jsonEncode({'format':'ExpenseHub.data','schema':12,'created':DateTime.now().toUtc().toIso8601String(),'tables':tables,'files':files});
    final bytes=await compute(encryptBackup,{'payload':payload,'password':pass});
    if(bytes.length>maxBackupBytes)throw const FormatException('Backup exceeds the 100 MB file limit.');
    update('Choose where to save your backup.');
@@ -112,7 +114,8 @@ class _BackupPageState extends State<BackupPage>{
     for(final e in columns.entries){selected[e.key]=await tx.query(e.key,columns:e.value);}
     return selected;
    });
-   final snapshot=buildLifeHubSnapshot(source,scope,DateTime.now().toUtc().toIso8601String());
+   final now=DateTime.now();final snapshot=buildLifeHubSnapshot(source,scope,now.toUtc().toIso8601String());
+   snapshot['monthly_budget']=await currentMonthlyBudgetProjections(widget.repo,now,scope:scope);
    final bytes=await compute(encryptBackup,{'payload':jsonEncode(snapshot),'password':pass});
    if(bytes.length>maxBackupBytes)throw const FormatException('Summary exceeds the file limit.');
    final path=await FilePicker.platform.saveFile(dialogTitle:'Save LifeHub summary',fileName:'ExpenseHub-LifeHub-$scope.lhfinance',type:FileType.custom,allowedExtensions:['lhfinance'],bytes:bytes);
@@ -121,7 +124,7 @@ class _BackupPageState extends State<BackupPage>{
  }
  @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Backup & restore')),body:ListView(padding:const EdgeInsets.all(20),children:[
  const Text('Full local data backup',style:TextStyle(fontSize:22,fontWeight:FontWeight.bold)),const SizedBox(height:8),
- const Text('Includes expenses, wallets and funding, companies, projects, people, vendors, reports, currencies, exchange rates, budgets, savings, profile data, automations, notification history, pocket money, planned transactions, conversation history, receipt attachments and wallet covers. Passwords, PINs, biometric settings and login tokens are not exported.'),
+ const Text('Includes expenses, wallets, balance adjustments and funding, companies, projects, people, vendors, reports, currencies, exchange rates, budgets, savings, profile data, automations, notification history, pocket money, daily spending limits, monthly category budgets and calendars, planned transactions, conversation history, receipt attachments and wallet covers. Passwords, PINs, biometric settings and login tokens are not exported.'),
  const SizedBox(height:20),FilledButton.icon(onPressed:busy?null:exportData,icon:const Icon(Icons.file_upload_outlined),label:const Text('Export full backup')),OutlinedButton.icon(onPressed:busy?null:importData,icon:const Icon(Icons.file_download_outlined),label:const Text('Import full backup')),OutlinedButton.icon(onPressed:busy?null:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>AiReportPage(app:'ExpenseHub',details:'Include ledger descriptions, notes, people/vendor names, project and wallet labels, budget and planned transaction details.',buildReport:(full)=>expenseAiReport(widget.repo,full),buildContextSnapshot:()=>expenseAssistantSnapshot(widget.repo)))),icon:const Icon(Icons.auto_awesome_outlined),label:const Text('Export for ChatGPT / AI')),const Divider(),const Text('LifeHub integration (read-only summary)'),FilledButton.icon(onPressed:busy?null:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const LifeHubSharingPage())),icon:const Icon(Icons.sync),label:const Text('LifeHub Connect · automatic sync')),OutlinedButton.icon(onPressed:busy?null:exportLifeHub,icon:const Icon(Icons.sync_alt),label:const Text('Export LifeHub summary')),if(busy)const LinearProgressIndicator(),if(status.isNotEmpty)Padding(padding:const EdgeInsets.only(top:16),child:Text(status)),const SizedBox(height:16),const Text('Backups are password-encrypted. Restore replaces current records; keep a separate backup before importing. Maximum backup file size: 100 MB.')
  ]));
 }

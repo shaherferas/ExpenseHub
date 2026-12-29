@@ -22,10 +22,16 @@ class MainActivity : FlutterFragmentActivity() {
     private val channel = "expensehub/smart_notifications"
     private val permissionRequest = 7134
     private var permissionResult: MethodChannel.Result? = null
+    private var alertsChannel: MethodChannel? = null
+    private var pendingAlert: String? = null
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.action == "com.expensehub.expensehub.OPEN_ALERT") {
+            pendingAlert = intent.getStringExtra("expensehubAlertKey")
+            alertsChannel?.invokeMethod("alertTapped", null)
+        }
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -78,9 +84,49 @@ class MainActivity : FlutterFragmentActivity() {
                 else -> result.notImplemented()
             }
         }
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channel).setMethodCallHandler { call, result ->
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger,"expensehub/lifehub_schedule").setMethodCallHandler { call,result ->
+            when(call.method){
+                "open" -> try {
+                    val token=call.argument<String>("token") ?: ""
+                    val scope=call.argument<String>("scope")
+                    val status=LifeHubSharing.status(this)
+                    require(status["enabled"]==true && (status["scope"]=="all" || status["scope"]==scope))
+                    require(token.matches(Regex("^[0-9a-f-]{36}$")))
+                    val launch=packageManager.getLaunchIntentForPackage(LifeHubSharing.companion) ?: error("No LifeHub")
+                    launch.putExtra("expenseScheduleToken",token)
+                    startActivity(launch);result.success(true)
+                }catch(_:Exception){result.success(false)}
+                "takeExpenseSchedule" -> {
+                    val token=intent?.getStringExtra("expenseScheduleReturn")
+                    intent?.removeExtra("expenseScheduleReturn")
+                    result.success(token?.takeIf{it.matches(Regex("^[0-9a-f-]{36}$"))})
+                }
+                "links" -> Thread {
+                    try {
+                        require(LifeHubSharing.status(this)["enabled"]==true)
+                        val uri=Uri.parse("content://com.shaherferas.lifehub.projects/expense-schedule/v1")
+                        require(packageManager.resolveContentProvider(uri.authority!!,0)?.packageName==LifeHubSharing.companion)
+                        val raw=contentResolver.openInputStream(uri)?.use { input ->
+                            val out=ByteArrayOutputStream();val buf=ByteArray(8192)
+                            while(true){val n=input.read(buf);if(n<0)break;require(out.size()+n<=1024*1024);out.write(buf,0,n)}
+                            String(out.toByteArray(),Charsets.UTF_8)
+                        }
+                        runOnUiThread{result.success(raw)}
+                    }catch(_:Exception){runOnUiThread{result.success(null)}}
+                }.start()
+                else -> result.notImplemented()
+            }
+        }
+        alertsChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channel)
+        alertsChannel!!.setMethodCallHandler { call, result ->
             try {
                 when (call.method) {
+                    "takeAlert" -> {
+                        val key = pendingAlert ?: if (intent?.action == "com.expensehub.expensehub.OPEN_ALERT") intent?.getStringExtra("expensehubAlertKey") else null
+                        pendingAlert = null
+                        intent?.removeExtra("expensehubAlertKey")
+                        result.success(key?.takeIf { it.length <= 200 && it.matches(Regex("^[A-Za-z0-9:_-]+$")) })
+                    }
                     "allowed" -> result.success(SmartAlarms.allowed(this))
                     "request" -> {
                         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -166,10 +212,20 @@ object SmartAlarms {
         } else {
             @Suppress("DEPRECATION") Notification.Builder(c)
         }
-        val launch = c.packageManager.getLaunchIntentForPackage(c.packageName)
-        if (launch != null) builder.setContentIntent(PendingIntent.getActivity(c, 0, launch, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
-        manager.notify(id,builder.setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("ExpenseHub reminder")
-            .setContentText("Open ExpenseHub to review your reminders.").setVisibility(Notification.VISIBILITY_SECRET).setAutoCancel(true).build())
+        val launch = Intent(c, MainActivity::class.java).setAction("com.expensehub.expensehub.OPEN_ALERT")
+            .setData(Uri.Builder().scheme("expensehub").authority("alert").appendPath(key ?: "inbox").build())
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            .putExtra("expensehubAlertKey", key ?: "inbox")
+        builder.setContentIntent(PendingIntent.getActivity(c, id, launch, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+        val title = when {
+            key?.startsWith("plan:") == true -> "Scheduled money reminder"
+            key?.startsWith("budget:") == true -> "Budget reminder"
+            key?.startsWith("pocket:") == true || key?.startsWith("cashflow:") == true -> "Wallet reminder"
+            else -> "ExpenseHub reminder"
+        }
+        val body = "Tap to open your reminder securely in ExpenseHub."
+        manager.notify(id,builder.setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(title)
+            .setContentText(body).setStyle(Notification.BigTextStyle().bigText(body)).setVisibility(Notification.VISIBILITY_PRIVATE).setAutoCancel(true).build())
         if (key != null && key.startsWith("plan:")) { fired.add(key);prefs(c).edit().putStringSet("fired",fired.toList().takeLast(1000).toSet()).apply() }
     }
 }

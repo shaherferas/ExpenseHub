@@ -19,6 +19,8 @@ Future<Database> databaseAt(int version) async {
  if(version>=8)await SqliteRepository.upgrade8(db);
  if(version>=9)await SqliteRepository.upgrade9(db);
  if(version>=10)await SqliteRepository.upgrade10(db);
+ if(version>=11)await SqliteRepository.upgrade11(db);
+ if(version>=12)await SqliteRepository.upgrade12(db);
  return db;
 }
 
@@ -46,10 +48,10 @@ Future<Map<String,Object?>> fixture(int schema)async{
 void main(){
  TestWidgetsFlutterBinding.ensureInitialized();
  sqfliteFfiInit();
- for(final schema in [5,6,7,8,9,10]){
+ for(final schema in [5,6,7,8,9,10,11,12]){
   test('restore schema $schema with populated project, savings, budget and files',()async{
    final root=await Directory.systemTemp.createTemp('expensehub_backup_test');
-   final db=await databaseAt(10);
+   final db=await databaseAt(12);
    try{
     await db.insert('projects',{'name':'Old workspace'});
     var plain=jsonEncode(await fixture(schema));
@@ -83,7 +85,7 @@ void main(){
  }
  test('malformed backup and failed transaction both preserve current financial data',()async{
   final root=await Directory.systemTemp.createTemp('expensehub_backup_rollback');
-  final db=await databaseAt(10);
+  final db=await databaseAt(12);
   try{
    await db.insert('wallets',{'id':99,'name':'Existing wallet','currency':'USD','balance_minor':12345});
    final interrupted=await fixture(8);
