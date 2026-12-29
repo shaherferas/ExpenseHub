@@ -1,3 +1,4 @@
+import 'monthly_budget.dart';
 import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:sqflite/sqflite.dart';
@@ -122,6 +123,11 @@ class IntelligenceEngine {
         if (stat.spent >= limit) { await budgetAlert(b,100,'budget','Budget limit reached'); }
         else { await budgetAlert(b,80,'budget','Budget warning'); }
       }
+      final service=MonthlyBudgetService(repo);
+      for(final scope in ['personal','work']){
+        final monthly=await service.load(scope,now);
+        if(monthly!=null){for(final alert in monthlyBudgetAlerts(monthly,now)){await publish(alert.key,alert.title,alert.body);}}
+      }
     }
     await checkPlanner(now);
     final rules = await db.query('automation_rules', where: 'enabled=1', orderBy: 'id');
@@ -210,6 +216,13 @@ class IntelligenceEngine {
       final rows = await db.query('budgets',where:'workspace=? AND start_date<=? AND end_date>=?',whereArgs:[workspace,today,today]);
       final out = <String>[];
       for (final b in rows) { final u = await usage(b,today); out.add('${b['name']}: ${b['currency']} ${u.spent.toStringAsFixed(2)} / ${smartMoney(b['amount_minor'] as int)}${u.missing>0?' (${u.missing} ${arabic?'أسعار صرف مفقودة':'missing exchange rates'})':''}'); }
+      final monthly=await MonthlyBudgetService(repo).load(workspace,DateTime.parse(today));
+      if(monthly!=null&&monthly.categories.isNotEmpty){
+        final day=monthly.day(DateTime.parse(today)),week=monthly.weekAmounts(DateTime.parse(today)),total=monthly.total;
+        out.add('Monthly category budget: ${monthly.currency} ${smartMoney(total.spent)} / ${smartMoney(total.limit)}; remaining ${smartMoney(total.remaining)}.');
+        out.add('Today remaining: ${smartMoney(day.remaining)}; week remaining: ${smartMoney(week.remaining)}; month after pending payments: ${smartMoney(total.afterPlans)}.');
+        if(!total.complete)out.add('Some records lack exchange rates; these totals are incomplete.');
+      }
       return '${arabic?'الميزانيات الحالية':'Active budgets'} · $scope\n${lines(out)}';
     }
     if (intent == 'recent') {

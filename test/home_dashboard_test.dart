@@ -47,7 +47,7 @@ void main(){
   });
 
   test('live dashboard reads workspace and month without cross-currency sums',()async{
-    final db=await databaseAt(11);
+    final db=await databaseAt(12);
     final repo=SqliteRepository(db);
     try{
       await db.insert('companies',{'id':7,'name':'Work'});

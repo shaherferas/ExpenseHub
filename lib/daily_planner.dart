@@ -1,3 +1,5 @@
+import 'monthly_budget.dart';
+import 'monthly_budget_page.dart';
 import 'lifehub_schedule.dart';
 import 'package:flutter/material.dart';
 import 'ivy_theme.dart';
@@ -16,8 +18,8 @@ class DailyPlanner extends StatefulWidget{
 class _DailyPlannerState extends State<DailyPlanner> with WidgetsBindingObserver{
  late DateTime date=calendarDay(widget.initialDay??DateTime.now());late String workspace=widget.workspace=='all'?'personal':widget.workspace;
  late String? currency=widget.initialCurrency;late String? focusedId=widget.focusedId;bool busy=false;
- late Future<({List<String> currencies,List<Map<String,Object?>> actual,List<Map<String,Object?>> planned,int? limit,Set<String> links})> data=load();
- Future<({List<String> currencies,List<Map<String,Object?>> actual,List<Map<String,Object?>> planned,int? limit,Set<String> links})> load()async{
+ late Future<({List<String> currencies,List<Map<String,Object?>> actual,List<Map<String,Object?>> planned,int? limit,Set<String> links,MonthlyBudgetSnapshot? budget})> data=load();
+ Future<({List<String> currencies,List<Map<String,Object?>> actual,List<Map<String,Object?>> planned,int? limit,Set<String> links,MonthlyBudgetSnapshot? budget})> load()async{
    final db=widget.engine.db,day=planDate(date),ws=workspace;
    final currencies=(await db.query('currencies',orderBy:'code')).map((x)=>x['code'] as String).toList();
    final pref=await widget.engine.preference('default_currency')??'USD';
@@ -27,7 +29,7 @@ class _DailyPlannerState extends State<DailyPlanner> with WidgetsBindingObserver
    final actual=await db.query('expenses',where:"owner_id='local' AND workspace=? AND date=? AND currency=?",whereArgs:[ws,day,c],orderBy:'updated_at DESC');
    final planned=await db.rawQuery('SELECT p.*,w.name AS wallet_name,w.balance_minor FROM planned_transactions p LEFT JOIN wallets w ON w.id=p.wallet_id WHERE p.workspace=? AND p.currency=? AND p.enabled=1 AND p.due_date<=? ORDER BY p.due_date,p.id',[ws,c,day]);
    final limits=await db.query('daily_limits',where:'workspace=? AND currency=? AND day=?',whereArgs:[ws,c,day]);
-   return (currencies:currencies,actual:actual,planned:planned,limit:limits.isEmpty?null:limits.first['amount_minor'] as int,links:await LifeHubSchedule.linked(widget.engine.repo));
+   return (currencies:currencies,actual:actual,planned:planned,limit:limits.isEmpty?null:limits.first['amount_minor'] as int,links:await LifeHubSchedule.linked(widget.engine.repo),budget:await MonthlyBudgetService(widget.engine.repo).load(ws,date));
  }
  @override void initState(){super.initState();WidgetsBinding.instance.addObserver(this);}
  @override void dispose(){WidgetsBinding.instance.removeObserver(this);super.dispose();}
@@ -76,6 +78,8 @@ class _DailyPlannerState extends State<DailyPlanner> with WidgetsBindingObserver
       ListTile(contentPadding:EdgeInsets.zero,title:const Text('Daily allowance'),trailing:TextButton(onPressed:()=>limit(d.limit),child:Text(d.limit==null?'Set limit':minorText(d.limit!)))),
       Text('Recorded: $c ${minorText(spent)}'),Text('Planned spending: $c ${minorText(pending)}'),Text('Expected receipts (not available): $c ${minorText(receive)}'),
     ]))),
+    if(d.budget!=null)Card(child:ListTile(leading:const Icon(Icons.calendar_month),title:const Text('Monthly category budget'),subtitle:Text('${d.budget!.currency} ${moneyText(d.budget!.day(date).limit)} expected today · ${moneyText(d.budget!.day(date).afterPlans)} remaining after pending expenses${d.budget!.day(date).complete?'':' · missing exchange rates'}'),trailing:const Icon(Icons.chevron_right),onTap:()async{await Navigator.push(context,MaterialPageRoute(builder:(_)=>MonthlyBudgetPage(widget.engine.repo,initialScope:workspace,initialDate:date)));refresh();})),
+    if(d.budget==null)TextButton.icon(onPressed:()async{await Navigator.push(context,MaterialPageRoute(builder:(_)=>MonthlyBudgetPage(widget.engine.repo,initialScope:workspace,initialDate:date)));refresh();},icon:const Icon(Icons.calendar_month),label:const Text('Set up monthly category budget')),
     const SizedBox(height:14),Text('Recorded expenses',style:Theme.of(context).textTheme.titleLarge),
     if(d.actual.isEmpty)const Padding(padding:EdgeInsets.symmetric(vertical:12),child:Text('No recorded expenses on this day.')),
     for(final e in d.actual)ListTile(selected:focusedId==e['id'].toString(),leading:const Icon(Icons.check_circle_outline),title:Text('${e['description']}'),subtitle:Text('${e['category']} · ${minorText(e['amount_minor'] as int)}'),trailing:IconButton(tooltip:d.links.contains(LifeHubSchedule.key(e,actual:true))?'Open LifeHub link':'Link to LifeHub',icon:Icon(d.links.contains(LifeHubSchedule.key(e,actual:true))?Icons.link:Icons.add_link),onPressed:busy?null:()=>link(e,actual:true))),

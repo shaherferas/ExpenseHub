@@ -11,6 +11,9 @@ Future<String> expenseAssistantSnapshot(SqliteRepository repo) async =>repo.db.t
     'people':['id','name','role','peoplehub_id'],
     'vendors':['id','name','peoplehub_id'],
     'planned_transactions':['id','name','direction','workspace','wallet_id','currency','amount_minor','category','due_date','recurrence','enabled'],
+    'monthly_plans':['id','workspace','month','currency','work_mask','week_start','warning_percent','alerts'],
+    'monthly_categories':['id','plan_id','category','amount_minor','allocation'],
+    'monthly_days':['plan_id','day','kind'],
     'pocket_money':['wallet_id','threshold_minor','enabled'],
   };
   final records=<String,Object?>{};

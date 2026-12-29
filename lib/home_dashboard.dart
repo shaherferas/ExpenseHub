@@ -1,3 +1,4 @@
+import 'monthly_budget.dart';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'expense_filters.dart';
@@ -24,6 +25,7 @@ class HomeDashboardData {
   final DateTime month, today;
   final List<DashboardRow> expenses, todayExpenses, wallets, credits, plans, limits;
   final List<DashboardBudget> budgets;
+  final MonthlyBudgetSnapshot? monthlyBudget;
 
   const HomeDashboardData({
     required this.scope,
@@ -37,6 +39,7 @@ class HomeDashboardData {
     this.plans = const [],
     this.limits = const [],
     this.budgets = const [],
+    this.monthlyBudget,
   });
 
   static Future<HomeDashboardData> load(
@@ -84,6 +87,7 @@ class HomeDashboardData {
     return HomeDashboardData(scope:scope,month:month,today:today,
       expenses:expenses,todayExpenses:todayExpenses,wallets:wallets,credits:credits,
       plans:plans,limits:limits,budgets:budgets,
+      monthlyBudget:scope=='all'?null:await MonthlyBudgetService(repo).load(scope,month),
       preferredCurrency:await engine.preference('default_currency')??'USD');
   }
 
@@ -164,13 +168,14 @@ class HomeDashboardOverview extends StatelessWidget {
   final ValueChanged<String> onCurrency;
   final VoidCallback onVisibility, onWallets,onExpense,onScan,onTransfer,onPlanner,onAnalytics,onBudgets,onMore,onPrevious,onNext;
   final ValueChanged<DashboardRow> onOpenWallet;
+  final VoidCallback? onMonthlyBudget;
 
   const HomeDashboardOverview({
     super.key,required this.data,required this.currency,required this.hidden,
     required this.onCurrency,required this.onVisibility,required this.onWallets,
     required this.onExpense,required this.onScan,required this.onTransfer,required this.onPlanner,
     required this.onAnalytics,required this.onBudgets,required this.onMore,
-    required this.onPrevious,required this.onNext,required this.onOpenWallet,
+    required this.onPrevious,required this.onNext,required this.onOpenWallet,this.onMonthlyBudget,
   });
 
   String amount(BuildContext context,int minor)=>dashboardAmount(context,minor,hide:hidden);
@@ -184,6 +189,7 @@ class HomeDashboardOverview extends StatelessWidget {
       _actions(context),
       const SizedBox(height:18),
       _today(context),
+      if(onMonthlyBudget!=null)...[const SizedBox(height:14),_monthlyBudget(context)],
       if(data.plans.isNotEmpty)...[const SizedBox(height:14),_upcoming(context)],
       const SizedBox(height:20),
       _month(context),
@@ -200,6 +206,25 @@ class HomeDashboardOverview extends StatelessWidget {
         TextButton.icon(onPressed:onMore,icon:Icon(Icons.grid_view,color:cs.primary),label:const Text('More tools')),
       ]),
     ]);
+  }
+
+  Widget _monthlyBudget(BuildContext context){
+    final b=data.monthlyBudget,cs=Theme.of(context).colorScheme,t=Theme.of(context).textTheme;
+    final value=b?.total;
+    final sameMonth=b!=null&&budgetMonth(b.month)==budgetMonth(data.today);
+    return _panel(context,child:InkWell(onTap:onMonthlyBudget,borderRadius:BorderRadius.circular(20),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+      Row(children:[Icon(Icons.calendar_month,color:cs.primary),const SizedBox(width:8),Expanded(child:Text('Monthly budget',style:t.titleMedium?.copyWith(fontWeight:FontWeight.bold))),const Icon(Icons.chevron_right)]),
+      const SizedBox(height:8),
+      if(b==null)Text(data.scope=='all'?'Open a personal or work budget.':'Set category limits and workdays for this month.'),
+      if(b!=null&&value!=null)...[
+        Text('${b.currency} ${amount(context,value.remaining)} remaining',style:t.titleLarge?.copyWith(fontWeight:FontWeight.bold,color:value.remaining<0?cs.error:cs.primary)),
+        const SizedBox(height:6),
+        LinearProgressIndicator(value:value.limit>0?(value.spent/value.limit).clamp(0,1).toDouble():0,color:value.spent>value.limit?cs.error:cs.primary),
+        const SizedBox(height:6),Text('Recorded ${amount(context,value.spent)} / ${amount(context,value.limit)} · ${b.currency}'),
+        if(sameMonth)Text('Today: ${b.currency} ${amount(context,b.day(data.today).remaining)} left · Week: ${amount(context,b.weekAmounts(data.today).remaining)} left',style:t.bodySmall),
+        if(!value.complete)Text('Some amounts lack exchange rates.',style:t.bodySmall?.copyWith(color:cs.error)),
+      ],
+    ])));
   }
 
   Widget _balance(BuildContext context){

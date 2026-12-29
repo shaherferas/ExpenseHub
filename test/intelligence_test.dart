@@ -30,7 +30,7 @@ void main(){
     try{
       await db.execute("CREATE TABLE expenses(id TEXT PRIMARY KEY, workspace TEXT NOT NULL, owner_id TEXT NOT NULL DEFAULT 'local', description TEXT NOT NULL, amount_minor INTEGER NOT NULL, currency TEXT NOT NULL, category TEXT NOT NULL, project TEXT NOT NULL, source TEXT NOT NULL, date TEXT NOT NULL, notes TEXT NOT NULL, updated_at TEXT NOT NULL)");
       await db.execute('CREATE TABLE projects(name TEXT PRIMARY KEY)');
-      await SqliteRepository.upgrade(db);await SqliteRepository.upgrade3(db);await SqliteRepository.upgrade4(db);await SqliteRepository.upgrade5(db);await SqliteRepository.upgrade6(db);await SqliteRepository.upgrade7(db);await SqliteRepository.upgrade8(db);
+      await SqliteRepository.upgrade(db);await SqliteRepository.upgrade3(db);await SqliteRepository.upgrade4(db);await SqliteRepository.upgrade5(db);await SqliteRepository.upgrade6(db);await SqliteRepository.upgrade7(db);await SqliteRepository.upgrade8(db);await SqliteRepository.upgrade9(db);await SqliteRepository.upgrade10(db);await SqliteRepository.upgrade11(db);await SqliteRepository.upgrade12(db);
       final service=PlannerService(SqliteRepository(db));final wallet=await db.insert('wallets',{'name':'Cash','currency':'USD','balance_minor':10000});
       await service.configurePocket(walletId:wallet,threshold:9000,enabled:true);
       await service.savePlan({'name':'Rent','direction':'spend','workspace':'personal','wallet_id':wallet,'currency':'USD','amount_minor':2000,'category':'Bills','due_date':'2026-01-31','anchor_day':31,'recurrence':'monthly','reminder_days':3,'notes':'','enabled':1});
@@ -61,7 +61,7 @@ void main(){
       await db.execute('CREATE TABLE preferences(key TEXT PRIMARY KEY,value TEXT NOT NULL)');
       await db.execute('CREATE TABLE wallets(id INTEGER PRIMARY KEY,name TEXT,currency TEXT,balance_minor INTEGER)');
       await SqliteRepository.upgrade7(db);
-      await SqliteRepository.upgrade8(db);
+      await SqliteRepository.upgrade8(db);await SqliteRepository.upgrade9(db);await SqliteRepository.upgrade10(db);await SqliteRepository.upgrade11(db);await SqliteRepository.upgrade12(db);
       final engine=IntelligenceEngine(SqliteRepository(db));
       await db.insert('automation_rules',{'name':'Rent','kind':'monthly','day':1});
       await engine.check(now:DateTime(2026,12,1));

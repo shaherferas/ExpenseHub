@@ -9,7 +9,7 @@ void main(){
   TestWidgetsFlutterBinding.ensureInitialized();
   sqfliteFfiInit();
   test('optional occurrence link survives retries and never edits wallet balance',()async{
-    final db=await databaseAt(11),repo=SqliteRepository(db);
+    final db=await databaseAt(12),repo=SqliteRepository(db);
     addTearDown(db.close);
     await db.insert('wallets',{'id':1,'name':'Cash','currency':'USD','balance_minor':60000});
     final id=await PlannerService(repo).savePlan({'name':'Shopping','direction':'spend','workspace':'personal','wallet_id':1,'currency':'USD','amount_minor':3000,'category':'Food','due_date':'2026-12-27','anchor_day':27,'recurrence':'daily','reminder_days':1,'notes':'','enabled':1});

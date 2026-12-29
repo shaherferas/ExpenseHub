@@ -4,7 +4,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 // Stable, explicit whitelist. Auth secrets live separately in device secure storage.
-const backupTables=['currencies','people_types','companies','people','vendors','expense_types','projects','wallets','profile_companies','preferences','project_people','reports','exchange_rates','budgets','wallet_funds','savings','expenses','wallet_transfers','automation_rules','smart_notifications','pocket_money','planned_transactions','planned_history','assistant_messages','wallet_adjustments','daily_limits'];
+const backupTables=['currencies','people_types','companies','people','vendors','expense_types','projects','wallets','profile_companies','preferences','project_people','reports','exchange_rates','budgets','wallet_funds','savings','expenses','wallet_transfers','automation_rules','smart_notifications','pocket_money','planned_transactions','planned_history','assistant_messages','wallet_adjustments','daily_limits','monthly_plans','monthly_categories','monthly_days'];
 const maxBackupBytes=100*1024*1024;
 /// Normalize decrypted backup rows into explicitly typed maps BEFORE adding
 /// migration defaults. A raw Map.addAll can otherwise fail at runtime when
@@ -13,7 +13,7 @@ Future<({int expenses,int wallets,int files})> restoreExpenseBackup(
  Database db,String plaintext,Directory root,{void Function(String)? onProgress}
 ) async {
  final decoded=jsonDecode(plaintext);
- if(decoded is! Map||decoded['format']!='ExpenseHub.data'||![5,6,7,8,9,10,11].contains(decoded['schema'])||decoded['schema'] is! int){
+ if(decoded is! Map||decoded['format']!='ExpenseHub.data'||![5,6,7,8,9,10,11,12].contains(decoded['schema'])||decoded['schema'] is! int){
   throw const FormatException('This backup requires a compatible ExpenseHub version.');
  }
  final schema=decoded['schema'] as int;
@@ -56,6 +56,7 @@ Future<({int expenses,int wallets,int files})> restoreExpenseBackup(
   for(final name in ['wallet_adjustments','daily_limits']){tables.putIfAbsent(name,()=>[]);}
   for(final row in tables['wallets']??<Map<String,Object?>>[]){row.putIfAbsent('excluded',()=>0);row.putIfAbsent('sort_order',()=>0);}
  }
+ if(schema<12){for(final name in ['monthly_plans','monthly_categories','monthly_days']){tables.putIfAbsent(name,()=>[]);}}
  if(tables.length!=backupTables.length||!backupTables.every(tables.containsKey))throw const FormatException('Backup is missing required tables.');
  for(final name in backupTables){
   final cols=(await db.rawQuery('PRAGMA table_info($name)')).map((r)=>r['name'] as String).toSet();

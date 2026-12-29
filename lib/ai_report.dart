@@ -26,6 +26,8 @@ Future<String> expenseAiReport(SqliteRepository repo,bool full)async{
   for(final r in await tx.rawQuery("SELECT workspace,direction,currency,COUNT(*) AS count,SUM(amount_minor) AS total FROM planned_transactions WHERE enabled=1 GROUP BY workspace,direction,currency")){
     out.writeln("- Planned ${r['direction']} · ${r['workspace']} · ${r['currency']} ${_money(r['total'])} · ${r['count']} active plans (next occurrence only)");
   }
+  out.writeln('\n## Monthly category budgets\n');
+  for(final r in await tx.rawQuery('SELECT p.workspace,p.month,p.currency,c.category,c.amount_minor,c.allocation,p.work_mask,p.week_start FROM monthly_plans p JOIN monthly_categories c ON c.plan_id=p.id ORDER BY p.month DESC,p.workspace,c.category')){out.writeln("- ${r['month']} · ${r['workspace']} · ${r['category']} · ${r['currency']} ${_money(r['amount_minor'])} · allocation: ${r['allocation']}");}
   if(full){
     // Explicit whitelist avoids secure storage, receipt paths, card details,
     // profile values, notifications and conversation history.
@@ -43,6 +45,9 @@ Future<String> expenseAiReport(SqliteRepository repo,bool full)async{
       'budgets':['id','name','workspace','currency','amount_minor','start_date','end_date','project'],
       'savings':['id','name','wallet_id','amount_minor','date','project'],
       'exchange_rates':['base','quote','date','rate'],
+      'monthly_plans':['id','workspace','month','currency','work_mask','week_start','warning_percent','alerts'],
+      'monthly_categories':['id','plan_id','category','amount_minor','allocation'],
+      'monthly_days':['plan_id','day','kind'],
       'pocket_money':['wallet_id','threshold_minor','enabled'],
       'planned_transactions':['id','name','direction','workspace','wallet_id','currency','amount_minor','category','due_date','recurrence','reminder_days','notes','enabled'],
       'planned_history':['plan_id','name','direction','currency','amount_minor','due_date','resolved_at','status','expense_id','fund_id'],

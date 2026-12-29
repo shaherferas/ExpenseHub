@@ -16,7 +16,7 @@ void main(){
   expect(signedMinor('1.234'),isNull);
  });
  test('wallet reconciliation is atomic and reversible without accounting for expenses or income',()async{
-  final db=await databaseAt(11),repo=SqliteRepository(db);
+  final db=await databaseAt(12),repo=SqliteRepository(db);
   try{
     await db.insert('wallets',{'id':1,'name':'Cash','currency':'USD','balance_minor':25000});
     await repo.rebalance(1,25000,20000,'USD','Cash count');
@@ -36,7 +36,7 @@ void main(){
   }finally{await db.close();}
  });
  test('schema 11 adjustment and daily limit survive backup restore',()async{
-  final db=await databaseAt(11),target=await databaseAt(11),repo=SqliteRepository(db);
+  final db=await databaseAt(12),target=await databaseAt(12),repo=SqliteRepository(db);
   final dir=await Directory.systemTemp.createTemp('expensehub_v11');
   try{
     await db.insert('wallets',{'id':7,'name':'Cash','currency':'USD','balance_minor':2000,'excluded':1,'sort_order':2});

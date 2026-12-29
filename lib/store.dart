@@ -21,10 +21,10 @@ class SqliteRepository implements ExpenseRepository {
   SqliteRepository(this.db);
   static Future<SqliteRepository> open() async {
     if (Platform.isWindows || Platform.isLinux) { sqfliteFfiInit(); databaseFactory = databaseFactoryFfi; }
-    final db = await openDatabase(p.join(await getDatabasesPath(),'expensehub.db'), version:11,onUpgrade:(db,old,v) async { if(old<2) await upgrade(db); if(old<3) await upgrade3(db); if(old<4) await upgrade4(db); if(old<5) await upgrade5(db); if(old<6) await upgrade6(db); if(old<7) await upgrade7(db); if(old<8) await upgrade8(db); if(old<9) await upgrade9(db); if(old<10) await upgrade10(db); if(old<11) await upgrade11(db); },onCreate:(db,v) async {
+    final db = await openDatabase(p.join(await getDatabasesPath(),'expensehub.db'), version:12,onUpgrade:(db,old,v) async { if(old<2) await upgrade(db); if(old<3) await upgrade3(db); if(old<4) await upgrade4(db); if(old<5) await upgrade5(db); if(old<6) await upgrade6(db); if(old<7) await upgrade7(db); if(old<8) await upgrade8(db); if(old<9) await upgrade9(db); if(old<10) await upgrade10(db); if(old<11) await upgrade11(db); if(old<12) await upgrade12(db); },onCreate:(db,v) async {
       await db.execute("CREATE TABLE expenses(id TEXT PRIMARY KEY, workspace TEXT NOT NULL, owner_id TEXT NOT NULL DEFAULT 'local', description TEXT NOT NULL, amount_minor INTEGER NOT NULL CHECK(amount_minor > 0), currency TEXT NOT NULL, category TEXT NOT NULL, project TEXT NOT NULL, source TEXT NOT NULL, date TEXT NOT NULL, notes TEXT NOT NULL, updated_at TEXT NOT NULL)");
       await db.execute('CREATE TABLE projects(name TEXT PRIMARY KEY)');
-      await db.execute('CREATE INDEX expense_workspace_date ON expenses(workspace,date)'); await upgrade(db); await upgrade3(db); await upgrade4(db); await upgrade5(db); await upgrade6(db); await upgrade7(db); await upgrade8(db); await upgrade9(db); await upgrade10(db); await upgrade11(db);
+      await db.execute('CREATE INDEX expense_workspace_date ON expenses(workspace,date)'); await upgrade(db); await upgrade3(db); await upgrade4(db); await upgrade5(db); await upgrade6(db); await upgrade7(db); await upgrade8(db); await upgrade9(db); await upgrade10(db); await upgrade11(db); await upgrade12(db);
     });
     return SqliteRepository(db);
   }
@@ -111,6 +111,12 @@ class SqliteRepository implements ExpenseRepository {
     await db.execute("CREATE TABLE wallet_adjustments(id INTEGER PRIMARY KEY AUTOINCREMENT, wallet_id INTEGER NOT NULL REFERENCES wallets(id), currency TEXT NOT NULL, before_minor INTEGER NOT NULL, after_minor INTEGER NOT NULL, delta_minor INTEGER NOT NULL CHECK(delta_minor<>0), date TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', reversal_of INTEGER UNIQUE, CHECK(after_minor-before_minor=delta_minor))");
     await db.execute("CREATE INDEX adjustment_wallet ON wallet_adjustments(wallet_id,date)");
     await db.execute("CREATE TABLE daily_limits(workspace TEXT NOT NULL CHECK(workspace IN ('work','personal')), currency TEXT NOT NULL, day TEXT NOT NULL, amount_minor INTEGER NOT NULL CHECK(amount_minor>=0), PRIMARY KEY(workspace,currency,day))");
+  }
+  static Future<void> upgrade12(Database db) async {
+    await db.execute("CREATE TABLE monthly_plans(id INTEGER PRIMARY KEY AUTOINCREMENT, workspace TEXT NOT NULL CHECK(workspace IN ('personal','work')), month TEXT NOT NULL, currency TEXT NOT NULL, work_mask INTEGER NOT NULL DEFAULT 31 CHECK(work_mask BETWEEN 0 AND 127), week_start INTEGER NOT NULL DEFAULT 1 CHECK(week_start BETWEEN 1 AND 7), warning_percent INTEGER NOT NULL DEFAULT 80 CHECK(warning_percent BETWEEN 1 AND 99), alerts INTEGER NOT NULL DEFAULT 1 CHECK(alerts IN (0,1)), UNIQUE(workspace,month))");
+    await db.execute("CREATE TABLE monthly_categories(id INTEGER PRIMARY KEY AUTOINCREMENT, plan_id INTEGER NOT NULL REFERENCES monthly_plans(id), category TEXT NOT NULL, amount_minor INTEGER NOT NULL CHECK(amount_minor>0), allocation TEXT NOT NULL CHECK(allocation IN ('all','work','off')), UNIQUE(plan_id,category))");
+    await db.execute("CREATE TABLE monthly_days(plan_id INTEGER NOT NULL REFERENCES monthly_plans(id), day TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('work','off','holiday')), PRIMARY KEY(plan_id,day))");
+    await db.execute("CREATE TRIGGER monthly_plan_cleanup AFTER DELETE ON monthly_plans BEGIN DELETE FROM monthly_categories WHERE plan_id=OLD.id; DELETE FROM monthly_days WHERE plan_id=OLD.id; END");
   }
   /// Reconciliation is not an expense or wallet credit. Verify the displayed
   /// balance and currency in the same transaction before writing the audit row.

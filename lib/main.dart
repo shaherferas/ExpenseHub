@@ -1,3 +1,4 @@
+import 'monthly_budget_page.dart';
 import 'lifehub_schedule.dart';
 import 'assistant_context.dart';
 import 'assistant_snapshot.dart';
@@ -117,7 +118,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   Future<void> more()async{
     final selected=await showModalBottomSheet<String>(context:context,isScrollControlled:true,builder:(c)=>SafeArea(child:ListView(shrinkWrap:true,padding:const EdgeInsets.fromLTRB(16,0,16,20),children:[
       Text('More',style:Theme.of(c).textTheme.headlineSmall),
-      for(final item in <(String,IconData,String)>[('projects',Icons.folder_outlined,'Projects · LifeHub'),('reports',Icons.summarize_outlined,'Reports'),('people',Icons.people_outline,'People'),('budgets',Icons.track_changes,'Budgets'),('savings',Icons.savings_outlined,'Savings'),('pocket',Icons.account_balance_wallet_outlined,'Pocket money'),('planner',Icons.event_repeat,'Recurring payments'),('intelligence',Icons.auto_awesome,'Intelligence Center'),('profile',Icons.account_circle_outlined,'My profile'),('settings',Icons.settings_outlined,'Settings and backup'),('appearance',Icons.palette_outlined,'Appearance')])
+      for(final item in <(String,IconData,String)>[('projects',Icons.folder_outlined,'Projects · LifeHub'),('reports',Icons.summarize_outlined,'Reports'),('people',Icons.people_outline,'People'),('monthly_budget',Icons.calendar_month,'Monthly budget'),('budgets',Icons.track_changes,'Project & traditional budgets'),('savings',Icons.savings_outlined,'Savings'),('pocket',Icons.account_balance_wallet_outlined,'Pocket money'),('planner',Icons.event_repeat,'Recurring payments'),('intelligence',Icons.auto_awesome,'Intelligence Center'),('profile',Icons.account_circle_outlined,'My profile'),('settings',Icons.settings_outlined,'Settings and backup'),('appearance',Icons.palette_outlined,'Appearance')])
         ListTile(leading:Icon(item.$2),title:Text(item.$3),trailing:const Icon(Icons.chevron_right),onTap:()=>Navigator.pop(c,item.$1))
     ])));
     if(!mounted||selected==null)return;
@@ -127,7 +128,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     }else{await manage(selected);}
   }
   Future<void> analytics()async{final repo=widget.repo;if(repo is! SqliteRepository)return;await Navigator.push(context,MaterialPageRoute(builder:(_)=>AnalyticsPage(repo,workspace:workspace=='all'?null:workspace)));if(mounted)refresh();}
-  Future<void> manage(String section) async { if(widget.repo is! SqliteRepository)return; if(['projects','budgets','savings'].contains(section)){try{await ProjectCatalog.sync(widget.repo as SqliteRepository);}catch(_){}
+  Future<void> manage(String section) async { if(widget.repo is! SqliteRepository)return; if(section=='monthly_budget'){await Navigator.push(context,MaterialPageRoute(builder:(_)=>MonthlyBudgetPage(widget.repo as SqliteRepository,initialScope:workspace,initialDate:month.year==DateTime.now().year&&month.month==DateTime.now().month?DateTime.now():month)));if(mounted)refresh();return;} if(['projects','budgets','savings'].contains(section)){try{await ProjectCatalog.sync(widget.repo as SqliteRepository);}catch(_){}
       try{await syncExpensePeople(widget.repo as SqliteRepository);}catch(_){}}if(!mounted)return;await Navigator.push(context,MaterialPageRoute(builder:(_)=>Management(widget.repo as SqliteRepository,initialSection:section)));if(mounted)refresh(); }
   Future<void> edit([Map<String,Object?>? row, bool scan=false]) async {
     if(widget.repo is SqliteRepository){try{await ProjectCatalog.sync(widget.repo as SqliteRepository);}catch(_){}
@@ -175,7 +176,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             onExpense:()=>edit(),onScan:()=>edit(null,true),
             onTransfer:()=>manage('transfers'),
             onPlanner:()=>openPlanner(daily:true,currency:currency),
-            onAnalytics:analytics,onBudgets:()=>manage('budgets'),onMore:more,
+            onAnalytics:analytics,onBudgets:()=>manage('budgets'),onMonthlyBudget:()=>manage('monthly_budget'),onMore:more,
             onPrevious:()=>changeMonth(-1),onNext:()=>changeMonth(1),
           ),
           const SizedBox(height:8),
